@@ -18,6 +18,14 @@ nas referências em `inspo/`:
 
 O botão **Atualizar** (ou `F5`) recarrega status e commits manualmente.
 
+O último repositório aberto é lembrado em
+`~/.config/git-graph-visualizer/config.json` (`last_repository`, junto das
+cores): ao reabrir o app, ele é carregado automaticamente — se a pasta não
+existir mais, o app abre no estado vazio, sem erro, e limpa a entrada. Os
+repositórios recentes (até 8, do mais recente para o mais antigo) ficam como
+atalhos clicáveis no estado vazio e no menu do botão
+`[ Selecionar pasta… ]`.
+
 Também é possível **manipular o repositório** pelo card de arquivos:
 `[ Preparar ]`/`[ Despreparar ]` roda `git add`/`git restore --staged` no
 arquivo da linha (preparados ficam no topo, separados por uma linha), e a
@@ -81,6 +89,6 @@ src/git_graph_visualizer/
 ## Fora do escopo da v1
 
 Pull/push, difflines de conteúdo, busca e filtro de commits,
-carregamento incremental além de 100 commits, tema claro, persistir a
-última pasta aberta. O grafo desenha branches e merges existentes;
-tags/branches aparecem no tooltip da mensagem do commit.
+carregamento incremental além de 100 commits, tema claro. O grafo
+desenha branches e merges existentes; tags/branches aparecem no
+tooltip da mensagem do commit.
