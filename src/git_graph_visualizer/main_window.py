@@ -8,10 +8,11 @@ um estado vazio com o botão de seleção de pasta.
 
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelection, QPoint, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QKeyEvent
+from PySide6.QtCore import QEvent, QItemSelection, QPoint, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -38,7 +39,6 @@ from PySide6.QtWidgets import (
 
 from .config import AppConfig, load_config, save_config
 from .git_service import GitError, GitNotFoundError, GitService
-from .opener import OpenError, open_file, open_folder
 from .graph import GraphRow, lane_color, layout_graph, set_lane_colors
 from .graph_delegate import (
     CommitMessageDelegate,
@@ -52,6 +52,7 @@ from .models import (
     FileChange,
     RepositorySnapshot,
 )
+from .opener import OpenError, open_file, open_folder
 from .settings_dialog import SettingsDialog
 from .theme import (
     BORDER,
@@ -106,6 +107,10 @@ class MainWindow(QMainWindow):
         self._branch_popup: QWidget | None = None
         self._merge_panel: QWidget | None = None
         self._merge_separator: QWidget | None = None
+        self._recent_buttons: list[QPushButton] = []
+        self._empty_select_button: QPushButton | None = None
+        self._shortcuts: list[QShortcut] = []
+        self._restoring_selection = False
 
         self._config = (
             config if config is not None else load_config(self._config_path)
@@ -133,6 +138,8 @@ class MainWindow(QMainWindow):
         root_layout.addWidget(self._build_content(), stretch=1)
 
         self._refresh_repository_shortcuts()
+        self._install_keyboard_shortcuts()
+        self._apply_tab_order()
         self._restore_last_repository()
 
     # ------------------------------------------------------------------
@@ -154,21 +161,22 @@ class MainWindow(QMainWindow):
         self._branch_button.clicked.connect(self._show_branch_popup)
 
         self._refresh_button = QPushButton("[ ↻ Atualizar ]", self)
-        self._refresh_button.setToolTip("Recarrega status e commits (F5)")
-        self._refresh_button.setShortcut("F5")
+        self._refresh_button.setToolTip(
+            "Recarrega status e commits (F5 ou Ctrl+R)"
+        )
         self._refresh_button.setEnabled(False)
         self._refresh_button.clicked.connect(self._refresh_repository)
 
         self._settings_button = QPushButton("[ ⚙ Configurações ]", self)
         self._settings_button.setToolTip(
-            "Muda as cores do aplicativo e do grafo"
+            "Muda as cores do aplicativo e do grafo (Ctrl+,)"
         )
         self._settings_button.clicked.connect(self._open_settings)
 
         self._select_button = QPushButton("[ Selecionar pasta… ]", self)
         self._select_button.setObjectName("PrimaryButton")
         self._select_button.setToolTip(
-            "Selecionar pasta de um repositório Git"
+            "Selecionar pasta de um repositório Git (Ctrl+O)"
         )
         self._select_menu = QMenu(self._select_button)
         self._select_button.clicked.connect(self._select_repository)
@@ -206,7 +214,10 @@ class MainWindow(QMainWindow):
 
         button = QPushButton("[ Selecionar repositório… ]", card)
         button.setObjectName("PrimaryButton")
+        button.setAutoDefault(False)
+        button.setToolTip("Selecionar repositório Git (Ctrl+O)")
         button.clicked.connect(self._select_repository)
+        self._empty_select_button = button
 
         self._recent_container = QWidget(card)
         self._recent_layout = QVBoxLayout(self._recent_container)
@@ -279,7 +290,17 @@ class MainWindow(QMainWindow):
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
         self._status_list.setUniformItemSizes(False)
-        self._status_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._status_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._status_list.setSelectionMode(
+            QListWidget.SelectionMode.SingleSelection
+        )
+        self._status_list.setToolTip(
+            "↑/↓ navega; Enter prepara/desprepara o arquivo"
+        )
+        self._status_list.installEventFilter(self)
+        self._status_list.currentItemChanged.connect(
+            self._on_status_current_item_changed
+        )
         self._status_list.itemDoubleClicked.connect(
             self._on_status_item_double_clicked
         )
@@ -307,6 +328,7 @@ class MainWindow(QMainWindow):
         row.setSpacing(8)
         self._commit_message_edit = QLineEdit(wrapper)
         self._commit_message_edit.setPlaceholderText("Mensagem do commit…")
+        self._commit_message_edit.installEventFilter(self)
         self._commit_message_edit.returnPressed.connect(
             self._request_send_commit
         )
@@ -316,6 +338,8 @@ class MainWindow(QMainWindow):
 
         self._send_button = QPushButton("[ Enviar ]", wrapper)
         self._send_button.setObjectName("PrimaryButton")
+        # Enter/Espaço em outros controles nunca confirma o envio por aqui.
+        self._send_button.setAutoDefault(False)
         self._send_button.setEnabled(False)
         self._send_button.clicked.connect(self._request_send_commit)
 
@@ -333,6 +357,9 @@ class MainWindow(QMainWindow):
         card, layout, self._commits_count_chip = self._make_card("Commits", self)
 
         self._graph_delegate = GraphDelegate(self)
+        self._graph_delegate.set_focus_color(
+            accent_text_color(self._config.app_primary)
+        )
         self._commits_table = QTableWidget(card)
         self._commits_table.setObjectName("CommitsTable")
         self._commits_table.setColumnCount(4)
@@ -358,11 +385,21 @@ class MainWindow(QMainWindow):
         self._commits_table.setEditTriggers(
             QTableWidget.EditTrigger.NoEditTriggers
         )
-        self._commits_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._commits_table.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._commits_table.setSelectionMode(
+            QTableWidget.SelectionMode.SingleSelection
+        )
+        self._commits_table.setToolTip(
+            "↑/↓ navega; Enter abre o detalhe; Ctrl+C copia a célula"
+        )
+        self._commits_table.installEventFilter(self)
         self._commits_table.setWordWrap(False)
         self._commits_table.setMinimumHeight(170)
         self._commits_table.setItemDelegateForColumn(0, self._graph_delegate)
         self._message_delegate = CommitMessageDelegate(self)
+        self._message_delegate.set_focus_color(
+            accent_text_color(self._config.app_primary)
+        )
         self._commits_table.setItemDelegateForColumn(2, self._message_delegate)
         selection_model = self._commits_table.selectionModel()
         if selection_model is not None:
@@ -411,11 +448,16 @@ class MainWindow(QMainWindow):
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
         self._detail_close_button = QPushButton("[ Fechar ]", panel)
+        self._detail_close_button.setAutoDefault(False)
         self._detail_close_button.setToolTip(
             "Fecha o detalhe do commit (Esc)"
         )
         self._detail_close_button.setVisible(False)
-        self._detail_close_button.clicked.connect(self._close_commit_detail)
+        self._detail_close_button.clicked.connect(
+            lambda _checked=False: self._close_commit_detail(
+                keep_current_cell=True
+            )
+        )
 
         header.addLayout(header_texts, stretch=1)
         header.addWidget(self._detail_total_added_label)
@@ -427,7 +469,17 @@ class MainWindow(QMainWindow):
         self._commit_files_list = QListWidget(panel)
         self._commit_files_list.setObjectName("CommitFilesList")
         self._commit_files_list.setMaximumHeight(200)
-        self._commit_files_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._commit_files_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._commit_files_list.setSelectionMode(
+            QListWidget.SelectionMode.SingleSelection
+        )
+        self._commit_files_list.setToolTip(
+            "↑/↓ navega; Enter abre o arquivo"
+        )
+        self._commit_files_list.installEventFilter(self)
+        self._commit_files_list.currentItemChanged.connect(
+            self._on_commit_files_current_item_changed
+        )
         self._commit_files_list.itemDoubleClicked.connect(
             self._on_commit_file_double_clicked
         )
@@ -440,6 +492,47 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._detail_empty_label)
         panel.setVisible(False)
         return panel
+
+    # ------------------------------------------------------------------
+    # Teclado: atalhos globais e ordem de tabulação
+    # ------------------------------------------------------------------
+    def _install_keyboard_shortcuts(self) -> None:
+        """Atalhos da janela (nunca disparam escrita no repositório)."""
+        bindings = (
+            ("Ctrl+O", self._select_repository),
+            ("Ctrl+,", self._open_settings),
+            ("Ctrl+R", self._refresh_repository),
+            ("F5", self._refresh_repository),
+        )
+        for sequence, slot in bindings:
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(slot)
+            self._shortcuts.append(shortcut)
+
+    def _apply_tab_order(self) -> None:
+        """Tabulação previsível, na ordem visual dos controles."""
+        chain: list[QWidget] = []
+
+        def add(widget: QWidget | None) -> None:
+            if isinstance(widget, QWidget) and widget not in chain:
+                chain.append(widget)
+
+        add(getattr(self, "_branch_button", None))
+        add(getattr(self, "_refresh_button", None))
+        add(getattr(self, "_settings_button", None))
+        add(getattr(self, "_select_button", None))
+        add(getattr(self, "_empty_select_button", None))
+        for button in getattr(self, "_recent_buttons", []):
+            add(button)
+        add(getattr(self, "_status_list", None))
+        add(getattr(self, "_commit_message_edit", None))
+        add(getattr(self, "_send_button", None))
+        add(getattr(self, "_commits_table", None))
+        add(getattr(self, "_commit_files_list", None))
+        add(getattr(self, "_detail_close_button", None))
+        for previous, following in itertools.pairwise(chain):
+            self.setTabOrder(previous, following)
 
     # ------------------------------------------------------------------
     # Ações
@@ -516,7 +609,9 @@ class MainWindow(QMainWindow):
 
         recents = self._config.recent_repositories
         self._recent_container.setVisible(bool(recents))
+        self._recent_buttons = []
         if not recents:
+            self._apply_tab_order()
             return
 
         heading = QLabel("REPOSITÓRIOS RECENTES", self._recent_container)
@@ -526,6 +621,7 @@ class MainWindow(QMainWindow):
         for path_text in recents:
             button = QPushButton(path_text, self._recent_container)
             button.setObjectName("RecentRepositoryButton")
+            button.setAutoDefault(False)
             button.setToolTip(path_text)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(
@@ -536,6 +632,8 @@ class MainWindow(QMainWindow):
             self._recent_layout.addWidget(
                 button, alignment=Qt.AlignmentFlag.AlignHCenter
             )
+            self._recent_buttons.append(button)
+        self._apply_tab_order()
 
     def _refresh_select_menu(self) -> None:
         """Menu do [ Selecionar pasta… ]: diálogo + recentes, se houver."""
@@ -559,7 +657,7 @@ class MainWindow(QMainWindow):
         # Sem recentes, o botão mantém o clique direto no diálogo.
         self._select_button.setMenu(menu if recents else None)
         self._select_button.setToolTip(
-            "Selecionar pasta de um repositório Git"
+            "Selecionar pasta de um repositório Git (Ctrl+O)"
             + ("\nor abrir um dos recentes" if recents else "")
         )
 
@@ -575,6 +673,9 @@ class MainWindow(QMainWindow):
         self._accent_text = accent_text_color(config.app_primary)
         set_lane_colors(config.graph_primary, config.graph_secondary)
         self.setStyleSheet(stylesheet(config))
+        focus_color = accent_text_color(config.app_primary)
+        self._graph_delegate.set_focus_color(focus_color)
+        self._message_delegate.set_focus_color(focus_color)
         self._commits_table.viewport().update()
         if self._commit_detail_open:
             row_index = self._commits_table.currentRow()
@@ -622,7 +723,7 @@ class MainWindow(QMainWindow):
         if snapshot.info.branch:
             self._branch_button.setToolTip(
                 f"Branch atual: {snapshot.info.branch}\n"
-                "Clique para selecionar outra branch"
+                "Clique para selecionar outra branch (Esc fecha o popup)"
             )
         else:
             self._branch_button.setToolTip(
@@ -632,8 +733,9 @@ class MainWindow(QMainWindow):
         self._empty_state.setVisible(False)
         self._content.setVisible(True)
         self._populate_status(snapshot.changes)
-        self._populate_commits(snapshot.commits)
-        self._commits_table.scrollToTop()
+        restored = self._populate_commits(snapshot.commits)
+        if not restored:
+            self._commits_table.scrollToTop()
         self._record_repository(snapshot.info.root)
         return True
 
@@ -641,6 +743,19 @@ class MainWindow(QMainWindow):
     # Card de arquivos alterados
     # ------------------------------------------------------------------
     def _populate_status(self, changes: tuple[FileChange, ...]) -> None:
+        # Memoriza o arquivo atual para recolocá-lo após o reload
+        # (ex.: Enter preparou/despreparou e o cursor não se perde).
+        current_item = self._status_list.currentItem()
+        current_change = (
+            current_item.data(Qt.ItemDataRole.UserRole)
+            if current_item is not None
+            else None
+        )
+        restore_path = (
+            current_change.path
+            if isinstance(current_change, FileChange)
+            else None
+        )
         self._status_list.clear()
         self._status_count_chip.setText(str(len(changes)))
         self._status_clean_label.setVisible(not changes)
@@ -670,6 +785,18 @@ class MainWindow(QMainWindow):
             )
             self._status_list.addItem(item)
             self._status_list.setItemWidget(item, self._make_change_row(change))
+
+        if restore_path is not None:
+            for index in range(self._status_list.count()):
+                item = self._status_list.item(index)
+                data = (
+                    item.data(Qt.ItemDataRole.UserRole)
+                    if item is not None
+                    else None
+                )
+                if isinstance(data, FileChange) and data.path == restore_path:
+                    self._status_list.setCurrentRow(index)
+                    break
 
         self._update_commit_hint()
 
@@ -745,6 +872,9 @@ class MainWindow(QMainWindow):
         toggle_button = QPushButton(
             "[ Despreparar ]" if unstage_only else "[ Preparar ]", row
         )
+        # Mouse apenas: pelo teclado, Enter na lista alterna preparar.
+        toggle_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        toggle_button.setAutoDefault(False)
         toggle_button.setStyleSheet("padding: 2px 8px;")
         toggle_button.setToolTip(
             "Desprepara este arquivo (git restore --staged)"
@@ -762,6 +892,9 @@ class MainWindow(QMainWindow):
     ) -> tuple[QPushButton, QPushButton]:
         """Botões [ Abrir ] e [ Pasta ] para uma linha de arquivo."""
         open_button = QPushButton("[ Abrir ]", parent)
+        # Mouse apenas: não entram na tabulação (ver _apply_tab_order).
+        open_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        open_button.setAutoDefault(False)
         open_button.setStyleSheet("padding: 2px 8px;")
         if kind is ChangeKind.DELETED:
             open_button.setToolTip(
@@ -776,6 +909,8 @@ class MainWindow(QMainWindow):
         )
 
         folder_button = QPushButton("[ Pasta ]", parent)
+        folder_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        folder_button.setAutoDefault(False)
         folder_button.setStyleSheet("padding: 2px 8px;")
         folder_button.setToolTip(
             "Abre a pasta que contém o arquivo no gerenciador de arquivos"
@@ -1224,6 +1359,11 @@ class MainWindow(QMainWindow):
         self._branch_popup = popup
         self._merge_panel = merge_panel
         self._merge_separator = merge_separator
+        # Esc fecha o popup mesmo com foco num botão dele (ver eventFilter).
+        popup.installEventFilter(self)
+        for button in popup.findChildren(QPushButton):
+            button.setAutoDefault(False)
+            button.installEventFilter(self)
 
         popup.adjustSize()
         button = self._branch_button
@@ -1461,7 +1601,17 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Card/tabela de commits (com grafo)
     # ------------------------------------------------------------------
-    def _populate_commits(self, commits: tuple[CommitInfo, ...]) -> None:
+    def _populate_commits(self, commits: tuple[CommitInfo, ...]) -> bool:
+        # Recarregar (F5/Ctrl+R, preparar, etc.) não perde o lugar:
+        # mesmo hash volta a ser a célula atual, com o detalhe se estava aberto.
+        previous_row = self._commits_table.currentRow()
+        previous_column = self._commits_table.currentColumn()
+        previous_hash = (
+            self._commits[previous_row].hash
+            if 0 <= previous_row < len(self._commits)
+            else None
+        )
+        detail_was_open = self._commit_detail_open
         self._commits = commits
         self._close_commit_detail()
         principal = (
@@ -1481,7 +1631,7 @@ class MainWindow(QMainWindow):
             item.setForeground(QColor(TEXT_MUTED))
             item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self._commits_table.setItem(0, 2, item)
-            return
+            return False
 
         self._commits_table.setRowCount(len(commits))
         for index, commit in enumerate(commits):
@@ -1515,20 +1665,230 @@ class MainWindow(QMainWindow):
         self._commits_table.resizeColumnToContents(1)
         self._commits_table.resizeColumnToContents(3)
 
+        if previous_hash is None:
+            return False
+        for index, commit in enumerate(commits):
+            if commit.hash != previous_hash:
+                continue
+            column = min(max(previous_column, 0), 3)
+            self._restoring_selection = True
+            try:
+                self._commits_table.setCurrentCell(index, column)
+            finally:
+                self._restoring_selection = False
+            if detail_was_open:
+                graph_row = (
+                    self._graph_rows[index]
+                    if index < len(self._graph_rows)
+                    else None
+                )
+                self._populate_commit_detail(commit, graph_row)
+            return True
+        return False
+
     # ------------------------------------------------------------------
     # Painel de detalhe do commit selecionado
     # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # Teclado nas listas/tabela (via eventFilter, antes do handler Qt)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _is_plain_key(event: QKeyEvent) -> bool:
+        """True sem Ctrl/Alt/Meta (Enter/Espaço puros)."""
+        return not (
+            event.modifiers()
+            & (
+                Qt.KeyboardModifier.ControlModifier
+                | Qt.KeyboardModifier.AltModifier
+                | Qt.KeyboardModifier.MetaModifier
+            )
+        )
+
+    @staticmethod
+    def _is_copy_key(event: QKeyEvent) -> bool:
+        modifiers = event.modifiers()
+        return (
+            event.key() == Qt.Key.Key_C
+            and bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+            and not (
+                modifiers
+                & (
+                    Qt.KeyboardModifier.AltModifier
+                    | Qt.KeyboardModifier.MetaModifier
+                )
+            )
+        )
+
+    def eventFilter(self, watched: QWidget, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.KeyPress and isinstance(
+            event, QKeyEvent
+        ):
+            key = event.key()
+            if key == Qt.Key.Key_Escape and self._handle_escape(watched):
+                return True
+            if watched is self._commits_table:
+                if key in (
+                    Qt.Key.Key_Return,
+                    Qt.Key.Key_Enter,
+                    Qt.Key.Key_Space,
+                ) and self._is_plain_key(event):
+                    self._open_current_commit_detail()
+                    return True
+                if key in (
+                    Qt.Key.Key_Home,
+                    Qt.Key.Key_End,
+                ) and self._is_plain_key(event):
+                    # Home/End pelo padrão Qt iriam à 1ª/última coluna;
+                    # aqui valem primeiro/último commit (como nas listas).
+                    if self._commits:
+                        row = (
+                            0
+                            if key == Qt.Key.Key_Home
+                            else len(self._commits) - 1
+                        )
+                        column = self._commits_table.currentColumn()
+                        self._commits_table.setCurrentCell(
+                            row, column if column >= 0 else 1
+                        )
+                    return True
+                if self._is_copy_key(event):
+                    self._copy_current_commit()
+                    return True
+            elif watched is self._status_list:
+                if key in (
+                    Qt.Key.Key_Return,
+                    Qt.Key.Key_Enter,
+                ) and self._is_plain_key(event):
+                    self._toggle_current_status_file()
+                    return True
+                if self._is_copy_key(event):
+                    self._copy_current_change_path(self._status_list)
+                    return True
+            elif watched is self._commit_files_list:
+                if key in (
+                    Qt.Key.Key_Return,
+                    Qt.Key.Key_Enter,
+                    Qt.Key.Key_Space,
+                ) and self._is_plain_key(event):
+                    self._open_current_commit_file()
+                    return True
+                if self._is_copy_key(event):
+                    self._copy_current_change_path(self._commit_files_list)
+                    return True
+        return super().eventFilter(watched, event)
+
+    def _handle_escape(self, watched: QWidget) -> bool:
+        """Esc: fecha popup de branches ou o detalhe do commit."""
+        popup = self._branch_popup
+        if popup is not None and popup.isVisible():
+            self._close_branch_popup()
+            self._branch_button.setFocus()
+            return True
+        if self._commit_detail_open:
+            self._close_commit_detail(keep_current_cell=True)
+            self._commits_table.setFocus()
+            return True
+        return False
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() == Qt.Key.Key_Escape and self._commit_detail_open:
-            self._close_commit_detail()
+        if event.key() == Qt.Key.Key_Escape and self._handle_escape(self):
             event.accept()
             return
         super().keyPressEvent(event)
 
+    def _open_current_commit_detail(self) -> None:
+        """Enter/Espaço na tabela: abre o detalhe da linha atual."""
+        row_index = self._commits_table.currentRow()
+        if 0 <= row_index < len(self._commits):
+            graph_row = (
+                self._graph_rows[row_index]
+                if row_index < len(self._graph_rows)
+                else None
+            )
+            self._populate_commit_detail(
+                self._commits[row_index], graph_row
+            )
+
+    def _copy_current_commit(self) -> None:
+        """Ctrl+C: hash completo, ou o assunto/data conforme a coluna."""
+        row_index = self._commits_table.currentRow()
+        if not (0 <= row_index < len(self._commits)):
+            return
+        commit = self._commits[row_index]
+        column = self._commits_table.currentColumn()
+        if column == 2:
+            text = commit.subject
+        elif column == 3:
+            text = commit.date.strftime("%d/%m/%Y %H:%M")
+        else:
+            # Grafo (0) e Hash (1): o hash completo é o identificador útil.
+            text = commit.hash
+        QApplication.clipboard().setText(text)
+
+    def _toggle_current_status_file(self) -> None:
+        """Enter na lista de alterações: prepara/desprepara a linha atual."""
+        item = self._status_list.currentItem()
+        change = (
+            item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        )
+        if isinstance(change, FileChange):
+            self._toggle_file_prepared(change)
+
+    def _open_current_commit_file(self) -> None:
+        """Enter/Espaço na lista do detalhe: abre o arquivo da linha atual."""
+        item = self._commit_files_list.currentItem()
+        change = (
+            item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        )
+        if isinstance(change, CommitFileChange):
+            self._open_file_change(change.path, change.kind)
+
+    def _copy_current_change_path(self, list_widget: QListWidget) -> None:
+        """Ctrl+C nas listas de arquivos: copia o caminho atual."""
+        item = list_widget.currentItem()
+        change = (
+            item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        )
+        if isinstance(change, (FileChange, CommitFileChange)):
+            QApplication.clipboard().setText(change.path)
+
+    @staticmethod
+    def _mark_current_change_row(
+        list_widget: QListWidget, current: QListWidgetItem | None
+    ) -> None:
+        """Marca a linha atual (contorno QSS `current`) p/ foco visível."""
+        for index in range(list_widget.count()):
+            item = list_widget.item(index)
+            widget = (
+                list_widget.itemWidget(item) if item is not None else None
+            )
+            if widget is None:
+                continue
+            widget.setProperty(
+                "current", "true" if item is current else "false"
+            )
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+            widget.update()
+
+    def _on_status_current_item_changed(
+        self,
+        current: QListWidgetItem | None,
+        _previous: QListWidgetItem | None,
+    ) -> None:
+        self._mark_current_change_row(self._status_list, current)
+
+    def _on_commit_files_current_item_changed(
+        self,
+        current: QListWidgetItem | None,
+        _previous: QListWidgetItem | None,
+    ) -> None:
+        self._mark_current_change_row(self._commit_files_list, current)
+
     def _on_commit_selection_changed(
         self, _selected: QItemSelection, _deselected: QItemSelection
     ) -> None:
-        if self._closing_commit_detail:
+        if self._closing_commit_detail or self._restoring_selection:
             return
         row_index = self._commits_table.currentRow()
         if 0 <= row_index < len(self._commits):
@@ -1546,8 +1906,14 @@ class MainWindow(QMainWindow):
         self._commit_detail_panel.setVisible(is_open)
         self._detail_close_button.setVisible(is_open)
 
-    def _close_commit_detail(self) -> None:
-        """Recolhe o painel do commit e desseleciona a linha da tabela."""
+    def _close_commit_detail(
+        self, *, keep_current_cell: bool = False
+    ) -> None:
+        """Recolhe o painel do commit.
+
+        Com ``keep_current_cell`` (Esc/[ Fechar ]), a linha atual da
+        tabela é mantida para Enter/Espaço reabrirem o mesmo commit.
+        """
         if self._closing_commit_detail:
             return
         self._closing_commit_detail = True
@@ -1563,7 +1929,10 @@ class MainWindow(QMainWindow):
             self._detail_total_removed_label.setVisible(False)
             self._detail_files_chip.setVisible(False)
             self._detail_empty_label.setVisible(False)
-            if self._commits_table.currentRow() != -1:
+            if (
+                not keep_current_cell
+                and self._commits_table.currentRow() != -1
+            ):
                 self._commits_table.clearSelection()
                 self._commits_table.setCurrentCell(-1, -1)
         finally:
