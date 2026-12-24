@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -85,9 +86,15 @@ def _readable_text_color(background: str) -> str:
 class MainWindow(QMainWindow):
     """Janela principal do visualizador."""
 
-    def __init__(self, service: GitService | None = None) -> None:
+    def __init__(
+        self,
+        service: GitService | None = None,
+        config: AppConfig | None = None,
+        config_path: Path | None = None,
+    ) -> None:
         super().__init__()
         self._service = service or GitService()
+        self._config_path = config_path
         self._current_path: Path | None = None
         self._snapshot: RepositorySnapshot | None = None
         self._commits: tuple[CommitInfo, ...] = ()
@@ -99,7 +106,9 @@ class MainWindow(QMainWindow):
         self._merge_panel: QWidget | None = None
         self._merge_separator: QWidget | None = None
 
-        self._config = load_config()
+        self._config = (
+            config if config is not None else load_config(self._config_path)
+        )
         self._accent_text = accent_text_color(self._config.app_primary)
         set_lane_colors(
             self._config.graph_primary, self._config.graph_secondary
@@ -121,6 +130,9 @@ class MainWindow(QMainWindow):
         root_layout.addLayout(self._build_header())
         root_layout.addWidget(self._build_empty_state(), stretch=1)
         root_layout.addWidget(self._build_content(), stretch=1)
+
+        self._refresh_repository_shortcuts()
+        self._restore_last_repository()
 
     # ------------------------------------------------------------------
     # Construção da interface
@@ -154,6 +166,10 @@ class MainWindow(QMainWindow):
 
         self._select_button = QPushButton("[ Selecionar pasta… ]", self)
         self._select_button.setObjectName("PrimaryButton")
+        self._select_button.setToolTip(
+            "Selecionar pasta de um repositório Git"
+        )
+        self._select_menu = QMenu(self._select_button)
         self._select_button.clicked.connect(self._select_repository)
 
         layout.addWidget(self._repo_name_label)
@@ -191,9 +207,19 @@ class MainWindow(QMainWindow):
         button.setObjectName("PrimaryButton")
         button.clicked.connect(self._select_repository)
 
+        self._recent_container = QWidget(card)
+        self._recent_layout = QVBoxLayout(self._recent_container)
+        self._recent_layout.setContentsMargins(0, 0, 0, 0)
+        self._recent_layout.setSpacing(6)
+
         layout.addWidget(title)
         layout.addWidget(subtitle)
         layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(
+            self._recent_container,
+            alignment=Qt.AlignmentFlag.AlignHCenter,
+        )
+        self._refresh_recent_repository_buttons()
         return card
 
     def _build_content(self) -> QWidget:
@@ -423,6 +449,113 @@ class MainWindow(QMainWindow):
         if self._current_path is not None:
             self._load_repository(self._current_path)
 
+    # ------------------------------------------------------------------
+    # Persistência do último repositório e dos recentes
+    # ------------------------------------------------------------------
+    def _persist_config(self) -> None:
+        """Salva o config atual sem interromper o fluxo em caso de erro."""
+        try:
+            save_config(self._config, self._config_path)
+        except OSError:
+            pass
+
+    def _record_repository(self, root: Path) -> None:
+        """Guarda ``root`` como último aberto e cabeça dos recentes."""
+        updated = self._config.with_repository(root)
+        if updated == self._config:
+            return
+        self._config = updated
+        self._persist_config()
+        self._refresh_repository_shortcuts()
+
+    def _forget_repository(self, path: Path) -> None:
+        """Remove ``path`` do config (limpa o último se for ele)."""
+        updated = self._config.without_repository(path)
+        if updated == self._config:
+            return
+        self._config = updated
+        self._persist_config()
+        self._refresh_repository_shortcuts()
+
+    def _restore_last_repository(self) -> None:
+        """Reabre o último repositório, silenciosamente se ele sumiu."""
+        last = self._config.last_repository
+        if not last:
+            return
+        path = Path(last)
+        if not self._load_repository(path, silent=True):
+            self._forget_repository(path)
+
+    def _open_recent_repository(self, path: Path) -> None:
+        """Abre um recente; se ele não existir mais, tira-o da lista."""
+        if not self._load_repository(path):
+            self._forget_repository(path)
+
+    def _refresh_repository_shortcuts(self) -> None:
+        """Atualiza atalhos de recentes (estado vazio e menu do botão)."""
+        if hasattr(self, "_recent_layout"):
+            self._refresh_recent_repository_buttons()
+        if hasattr(self, "_select_menu"):
+            self._refresh_select_menu()
+
+    def _refresh_recent_repository_buttons(self) -> None:
+        """Recria os botões de recentes do estado vazio."""
+        while self._recent_layout.count():
+            item = self._recent_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+
+        recents = self._config.recent_repositories
+        self._recent_container.setVisible(bool(recents))
+        if not recents:
+            return
+
+        heading = QLabel("REPOSITÓRIOS RECENTES", self._recent_container)
+        heading.setObjectName("BranchPopupTitle")
+        heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._recent_layout.addWidget(heading)
+        for path_text in recents:
+            button = QPushButton(path_text, self._recent_container)
+            button.setObjectName("RecentRepositoryButton")
+            button.setToolTip(path_text)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(
+                lambda _checked=False, p=Path(path_text): (
+                    self._open_recent_repository(p)
+                )
+            )
+            self._recent_layout.addWidget(
+                button, alignment=Qt.AlignmentFlag.AlignHCenter
+            )
+
+    def _refresh_select_menu(self) -> None:
+        """Menu do [ Selecionar pasta… ]: diálogo + recentes, se houver."""
+        menu = self._select_menu
+        menu.clear()
+        menu.addAction("Selecionar pasta…").triggered.connect(
+            lambda _checked=False: self._select_repository()
+        )
+        recents = self._config.recent_repositories
+        if recents:
+            menu.addSeparator()
+            menu.addAction("Recentes").setEnabled(False)
+            for path_text in recents:
+                action = menu.addAction(path_text)
+                action.setToolTip(path_text)
+                action.triggered.connect(
+                    lambda _checked=False, p=Path(path_text): (
+                        self._open_recent_repository(p)
+                    )
+                )
+        # Sem recentes, o botão mantém o clique direto no diálogo.
+        self._select_button.setMenu(menu if recents else None)
+        self._select_button.setToolTip(
+            "Selecionar pasta de um repositório Git"
+            + ("\nor abrir um dos recentes" if recents else "")
+        )
+
     def _open_settings(self) -> None:
         """Abre o diálogo de cores e aplica/salva o resultado."""
         dialog = SettingsDialog(self._config, self)
@@ -440,9 +573,10 @@ class MainWindow(QMainWindow):
             row_index = self._commits_table.currentRow()
             if 0 <= row_index < len(self._graph_rows):
                 self._set_detail_branch_pill(self._graph_rows[row_index])
+        self._refresh_repository_shortcuts()
         if save:
             try:
-                save_config(config)
+                save_config(config, self._config_path)
             except OSError as exc:
                 QMessageBox.warning(
                     self,
@@ -450,18 +584,23 @@ class MainWindow(QMainWindow):
                     str(exc),
                 )
 
-    def _load_repository(self, path: Path) -> None:
+    def _load_repository(self, path: Path, *, silent: bool = False) -> bool:
+        """Carrega ``path``; com ``silent``, falhas não mostram diálogo."""
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             snapshot = self._service.load_snapshot(path)
         except GitNotFoundError as exc:
-            QMessageBox.critical(self, "Git não encontrado", str(exc))
-            return
+            if not silent:
+                QMessageBox.critical(self, "Git não encontrado", str(exc))
+            return False
         except GitError as exc:
-            QMessageBox.warning(
-                self, "Não foi possível carregar o repositório", str(exc)
-            )
-            return
+            if not silent:
+                QMessageBox.warning(
+                    self,
+                    "Não foi possível carregar o repositório",
+                    str(exc),
+                )
+            return False
         finally:
             QApplication.restoreOverrideCursor()
 
@@ -488,6 +627,8 @@ class MainWindow(QMainWindow):
         self._populate_status(snapshot.changes)
         self._populate_commits(snapshot.commits)
         self._commits_table.scrollToTop()
+        self._record_repository(snapshot.info.root)
+        return True
 
     # ------------------------------------------------------------------
     # Card de arquivos alterados
