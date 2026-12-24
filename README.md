@@ -4,7 +4,8 @@ Visualizador desktop de repositórios Git locais, em **Python 3 + Qt6 (PySide6)*
 Selecione a pasta de um repositório e veja, num design system dark inspirado
 nas referências em `inspo/`:
 
-- **Topo** — nome do repositório e branch atual (ou `detached @ <hash>`);
+- **Topo** — nome do repositório e branch atual (ou `detached @ <hash>`)
+  num botão clicável que abre o seletor de branches;
 - **Arquivos alterados** — `git status` em relação ao último commit, com
   badges por tipo: `A` adicionado, `M` modificado, `D` removido, `R` renomeado
   (exibido como `antigo → novo`), `?` não rastreado, incluindo staged;
@@ -24,6 +25,13 @@ caixa de mensagem com `[ Enviar ]` cria o commit — só dos preparados, ou de
 todas as alterações via `git add .` quando nada está preparado. O envio pede
 confirmação em dois passos (Enter ou clique de novo) e limpa a caixa ao
 concluir.
+
+Pelo botão da branch no topo também dá para trocar de branch (selecionar
+faz `checkout`, e os próximos commits vão para ela), renomear ou remover
+cada branch (`git branch -d`, seguro: só remove se já incorporada), criar
+uma nova branch já selecionada e fazer merge — o popup mostra, num painel
+lateral, as outras branches para mesclar na atual; em conflito, o merge
+para e os arquivos conflitando aparecem no status para resolver e enviar.
 
 ## Requisitos
 
@@ -50,7 +58,7 @@ src/git_graph_visualizer/
   main_window.py     # janela: header, card de status, tabela de commits
   theme.py           # design system dark (tokens + QSS)
   models.py          # dataclasses: RepositoryInfo, FileChange, CommitInfo
-  git_service.py     # leitura do Git via subprocess (somente leitura)
+  git_service.py     # leitura/escrita do Git via subprocess
   graph.py           # algoritmo de lanes do grafo (puro, sem Qt)
   graph_delegate.py  # pintura QPainter das lanes/curvas na tabela
 ```

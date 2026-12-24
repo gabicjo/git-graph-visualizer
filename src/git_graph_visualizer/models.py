@@ -166,3 +166,4 @@ class RepositorySnapshot:
     info: RepositoryInfo
     changes: tuple[FileChange, ...]
     commits: tuple[CommitInfo, ...]
+    branches: tuple[str, ...] = ()

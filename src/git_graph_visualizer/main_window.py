@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelection, QSize, Qt
+from PySide6.QtCore import QItemSelection, QPoint, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QKeyEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
@@ -93,6 +95,9 @@ class MainWindow(QMainWindow):
         self._commit_detail_open = False
         self._closing_commit_detail = False
         self._commit_armed = False
+        self._branch_popup: QWidget | None = None
+        self._merge_panel: QWidget | None = None
+        self._merge_separator: QWidget | None = None
 
         self._config = load_config()
         self._accent_text = accent_text_color(self._config.app_primary)
@@ -127,9 +132,13 @@ class MainWindow(QMainWindow):
         self._repo_name_label = QLabel("Nenhum repositório", self)
         self._repo_name_label.setObjectName("RepoName")
 
-        self._branch_label = QLabel(self)
-        self._branch_label.setObjectName("BranchPill")
-        self._branch_label.setVisible(False)
+        self._branch_button = QPushButton("", self)
+        self._branch_button.setObjectName("BranchPill")
+        self._branch_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        self._branch_button.setVisible(False)
+        self._branch_button.clicked.connect(self._show_branch_popup)
 
         self._refresh_button = QPushButton("[ ↻ Atualizar ]", self)
         self._refresh_button.setToolTip("Recarrega status e commits (F5)")
@@ -148,7 +157,7 @@ class MainWindow(QMainWindow):
         self._select_button.clicked.connect(self._select_repository)
 
         layout.addWidget(self._repo_name_label)
-        layout.addWidget(self._branch_label)
+        layout.addWidget(self._branch_button)
         layout.addStretch(1)
         layout.addWidget(self._refresh_button)
         layout.addWidget(self._settings_button)
@@ -460,8 +469,19 @@ class MainWindow(QMainWindow):
         self._disarm_commit_confirmation()
         self._current_path = snapshot.info.root
         self._repo_name_label.setText(snapshot.info.name)
-        self._branch_label.setText(snapshot.info.branch_label)
-        self._branch_label.setVisible(True)
+        self._branch_button.setText(
+            f"{snapshot.info.branch_label} ▾"
+        )
+        self._branch_button.setVisible(True)
+        if snapshot.info.branch:
+            self._branch_button.setToolTip(
+                f"Branch atual: {snapshot.info.branch}\n"
+                "Clique para selecionar outra branch"
+            )
+        else:
+            self._branch_button.setToolTip(
+                "HEAD destacado — clique para selecionar uma branch"
+            )
         self._refresh_button.setEnabled(True)
         self._empty_state.setVisible(False)
         self._content.setVisible(True)
@@ -614,6 +634,17 @@ class MainWindow(QMainWindow):
             return ()
         return tuple(c for c in self._snapshot.changes if c.is_staged)
 
+    def _current_branch_description(self) -> str:
+        """Branch atual, ou ``HEAD destacado @ hash`` se destacado."""
+        if self._snapshot is None:
+            return ""
+        info = self._snapshot.info
+        if info.branch:
+            return info.branch
+        if info.head_hash:
+            return f"HEAD destacado @ {info.head_hash[:7]}"
+        return info.branch_label
+
     def _show_commit_hint(self, text: str, color: str | None = None) -> None:
         self._commit_hint_label.setText(text)
         self._commit_hint_label.setStyleSheet(
@@ -631,20 +662,28 @@ class MainWindow(QMainWindow):
 
         changes = self._snapshot.changes
         staged = self._staged_changes()
+        desc = self._current_branch_description()
         self._send_button.setEnabled(bool(changes))
         if not changes:
-            self._show_commit_hint("Nenhuma alteração para enviar.")
-        elif staged:
-            noun = "arquivo preparado" if len(staged) == 1 else "arquivos preparados"
             self._show_commit_hint(
-                f"{len(staged)} {noun} — [ Enviar ] envia só eles."
+                f"Nenhuma alteração para enviar (branch: {desc})."
+            )
+        elif staged:
+            noun = (
+                "arquivo preparado"
+                if len(staged) == 1
+                else "arquivos preparados"
+            )
+            self._show_commit_hint(
+                f"{len(staged)} {noun} — [ Enviar ] comita só eles "
+                f"(branch: {desc})."
             )
         else:
             noun = "alteração" if len(changes) == 1 else "alterações"
             self._show_commit_hint(
                 f"Nenhum arquivo preparado — [ Enviar ] faz git add . "
-                f"e envia {'a' if len(changes) == 1 else 'as'} "
-                f"{len(changes)} {noun}."
+                f"e comita {'a' if len(changes) == 1 else 'as'} "
+                f"{len(changes)} {noun} (branch: {desc})."
             )
 
     def _disarm_commit_confirmation(self) -> None:
@@ -695,8 +734,14 @@ class MainWindow(QMainWindow):
                     f"de {'a' if len(self._snapshot.changes) == 1 else 'as'} "
                     f"{len(self._snapshot.changes)} {noun} (git add .)"
                 )
+            desc = self._current_branch_description()
+            if self._snapshot.info.branch:
+                location = f" na branch '{desc}'"
+            else:
+                location = " no HEAD destacado"
             self._show_commit_hint(
-                f"Confirmar envio {description} com '{message}'? "
+                f"Confirmar envio {description} com '{message}'"
+                f"{location}? "
                 "Pressione Enter de novo ou clique em [ Confirmar? ].",
                 self._accent_text,
             )
@@ -733,6 +778,465 @@ class MainWindow(QMainWindow):
             f"Commit {new_hash[:7]} criado: {message}",
             KIND_TEXT_COLORS[ChangeKind.ADDED],
         )
+
+    # ------------------------------------------------------------------
+    # Seletor de branches (popup do botão do topo)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _popup_scroll_area(
+        container: QWidget,
+        *,
+        width: int | None = None,
+        max_height: int = 320,
+    ) -> QScrollArea:
+        """Área rolável do popup, com altura limitada a ``max_height``."""
+        scroll = QScrollArea(container.parentWidget())
+        scroll.setObjectName("BranchPopupScroll")
+        scroll.setWidget(container)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        hint = container.sizeHint()
+        capped = hint.height() > max_height
+        scroll_width = (
+            width
+            if width is not None
+            else hint.width() + (14 if capped else 0)
+        )
+        scroll.setFixedSize(
+            scroll_width, min(hint.height(), max_height)
+        )
+        return scroll
+
+    def _show_branch_popup(self) -> None:
+        """Abre (ou fecha, se já aberto) o popup de branches locais."""
+        if self._branch_popup is not None and (
+            self._branch_popup.isVisible()
+        ):
+            self._close_branch_popup()
+            return
+        self._close_branch_popup()
+        if self._snapshot is None:
+            return
+
+        snapshot = self._snapshot
+        info = snapshot.info
+        current = info.branch
+        branches = snapshot.branches
+        others = [name for name in branches if name != current]
+
+        popup = QWidget(self, Qt.WindowType.Popup)
+        popup.setObjectName("BranchPopup")
+        outer = QHBoxLayout(popup)
+        outer.setContentsMargins(10, 10, 10, 10)
+        outer.setSpacing(12)
+
+        left = QVBoxLayout()
+        left.setSpacing(8)
+        outer.addLayout(left)
+
+        title = QLabel("BRANCHES LOCAIS", popup)
+        title.setObjectName("BranchPopupTitle")
+        left.addWidget(title)
+
+        if info.is_detached:
+            hint = QLabel(
+                "HEAD destacado — selecione uma branch para "
+                "voltar a ela.",
+                popup,
+            )
+            hint.setObjectName("BranchPopupHint")
+            hint.setWordWrap(True)
+            hint.setFixedWidth(260)
+            left.addWidget(hint)
+
+        if not branches:
+            empty = QLabel("Nenhuma branch local ainda.", popup)
+            empty.setObjectName("Muted")
+            left.addWidget(empty)
+
+        for branch in branches:
+            is_current = branch == current
+            row = QHBoxLayout()
+            row.setSpacing(6)
+
+            name_button = QPushButton(
+                ("✓ " if is_current else "  ") + branch, popup
+            )
+            name_button.setObjectName("BranchRowName")
+            name_button.setToolTip(
+                "Branch atual"
+                if is_current
+                else f"Tornar '{branch}' a branch atual"
+            )
+            name_button.setEnabled(not is_current)
+            name_button.clicked.connect(
+                lambda _checked=False, b=branch: (
+                    self._checkout_branch(b)
+                )
+            )
+            row.addWidget(name_button)
+
+            if is_current:
+                current_label = QLabel("atual", popup)
+                current_label.setObjectName("Faint")
+                row.addWidget(current_label)
+            row.addStretch(1)
+
+            rename_button = QPushButton("[ Renomear ]", popup)
+            rename_button.setStyleSheet("padding: 2px 8px;")
+            rename_button.setToolTip(
+                f"Renomear '{branch}' (git branch -m)"
+            )
+            rename_button.clicked.connect(
+                lambda _checked=False, b=branch: (
+                    self._rename_branch(b)
+                )
+            )
+            row.addWidget(rename_button)
+
+            if not is_current:
+                remove_button = QPushButton("[ Remover ]", popup)
+                remove_button.setStyleSheet("padding: 2px 8px;")
+                remove_button.setToolTip(
+                    f"Remover '{branch}' (git branch -d, "
+                    "só se já incorporada)"
+                )
+                remove_button.clicked.connect(
+                    lambda _checked=False, b=branch: (
+                        self._remove_branch(b)
+                    )
+                )
+                row.addWidget(remove_button)
+
+            left.addLayout(row)
+
+        separator = QFrame(popup)
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setFixedHeight(1)
+        separator.setStyleSheet(
+            f"background-color: {BORDER}; border: none;"
+        )
+        left.addWidget(separator)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+
+        new_button = QPushButton("[ Nova branch… ]", popup)
+        if info.head_hash is None:
+            new_button.setEnabled(False)
+            new_button.setToolTip("Repositório sem commits ainda")
+        else:
+            new_button.setToolTip(
+                "Cria e seleciona uma nova branch"
+            )
+        new_button.clicked.connect(self._create_branch_flow)
+        actions.addWidget(new_button)
+        actions.addStretch(1)
+
+        merge_button = QPushButton("[ Fazer merge… ]", popup)
+        if current is None:
+            merge_button.setEnabled(False)
+            merge_button.setToolTip(
+                "Selecione uma branch antes de fazer merge"
+            )
+        elif not others:
+            merge_button.setEnabled(False)
+            merge_button.setToolTip(
+                "Nenhuma outra branch local para mesclar"
+            )
+        else:
+            merge_button.setToolTip(
+                "Lista as outras branches para mesclar na atual"
+            )
+        merge_button.clicked.connect(self._toggle_merge_panel)
+        actions.addWidget(merge_button)
+
+        left.addLayout(actions)
+
+        merge_separator = QFrame(popup)
+        merge_separator.setFrameShape(QFrame.Shape.VLine)
+        merge_separator.setFixedWidth(1)
+        merge_separator.setStyleSheet(
+            f"background-color: {BORDER}; border: none;"
+        )
+        merge_separator.setVisible(False)
+        outer.addWidget(merge_separator)
+
+        merge_panel = QWidget(popup)
+        merge_layout = QVBoxLayout(merge_panel)
+        merge_layout.setContentsMargins(0, 0, 0, 0)
+        merge_layout.setSpacing(8)
+        if current is not None:
+            merge_title = QLabel(
+                f"MERGE PARA '{current}'", merge_panel
+            )
+            merge_title.setObjectName("BranchPopupTitle")
+            merge_layout.addWidget(merge_title)
+            for other in others:
+                merge_row_button = QPushButton(other, merge_panel)
+                merge_row_button.setObjectName("BranchRowName")
+                merge_row_button.setToolTip(
+                    f"Fazer merge de '{other}' em '{current}'"
+                )
+                merge_row_button.clicked.connect(
+                    lambda _checked=False, b=other: (
+                        self._merge_branch_flow(b)
+                    )
+                )
+                merge_layout.addWidget(merge_row_button)
+            merge_hint = QLabel(
+                "A origem é mesclada na branch atual.",
+                merge_panel,
+            )
+            merge_hint.setObjectName("BranchPopupHint")
+            merge_hint.setWordWrap(True)
+            merge_hint.setFixedWidth(180)
+            merge_layout.addWidget(merge_hint)
+        merge_panel.setVisible(False)
+        outer.addWidget(merge_panel)
+
+        self._branch_popup = popup
+        self._merge_panel = merge_panel
+        self._merge_separator = merge_separator
+
+        popup.adjustSize()
+        button = self._branch_button
+        pos = button.mapToGlobal(QPoint(0, button.height() + 4))
+        x = pos.x()
+        y = pos.y()
+        screen = QApplication.screenAt(pos)
+        if screen is None:
+            screen = QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            x = min(x, avail.right() - popup.width() + 8)
+            x = max(x, avail.left() + 8)
+            if y + popup.height() > avail.bottom():
+                above_y = (
+                    button.mapToGlobal(QPoint(0, 0)).y()
+                    - popup.height()
+                    - 4
+                )
+                if above_y >= avail.top() + 8:
+                    y = above_y
+                else:
+                    y = min(
+                        y, avail.bottom() - popup.height() + 8
+                    )
+                    y = max(y, avail.top() + 8)
+            else:
+                y = min(y, avail.bottom() - popup.height() + 8)
+                y = max(y, avail.top() + 8)
+        popup.move(x, y)
+        popup.show()
+
+    def _close_branch_popup(self) -> None:
+        """Fecha o popup de branches e limpa as referências."""
+        if self._branch_popup is not None:
+            self._branch_popup.close()
+            self._branch_popup.deleteLater()
+        self._branch_popup = None
+        self._merge_panel = None
+        self._merge_separator = None
+
+    def _toggle_merge_panel(self) -> None:
+        """Mostra/oculta o painel lateral de merge do popup."""
+        if self._merge_panel is None or self._branch_popup is None:
+            return
+        visible = not self._merge_panel.isVisible()
+        self._merge_panel.setVisible(visible)
+        if self._merge_separator is not None:
+            self._merge_separator.setVisible(visible)
+        self._branch_popup.adjustSize()
+
+    def _checkout_branch(self, branch: str) -> None:
+        """Troca para ``branch`` (os próximos commits vão para ela)."""
+        self._close_branch_popup()
+        if self._snapshot is None:
+            return
+        if branch == self._snapshot.info.branch:
+            return
+        root = self._snapshot.info.root
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        error: GitError | None = None
+        try:
+            self._service.checkout_branch(root, branch)
+        except GitError as exc:
+            error = exc
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        # Recarrega antes do diálogo para refletir o estado real.
+        self._load_repository(root)
+        if error is not None:
+            QMessageBox.critical(
+                self, "Não foi possível trocar de branch", str(error)
+            )
+
+    def _create_branch_flow(self) -> None:
+        """Pede o nome, cria a branch e já a seleciona."""
+        self._close_branch_popup()
+        if self._snapshot is None:
+            return
+        root = self._snapshot.info.root
+
+        name, accepted = QInputDialog.getText(
+            self,
+            "Nova branch",
+            "Nome da nova branch\n(ela será criada e selecionada):",
+            QLineEdit.EchoMode.Normal,
+            "",
+        )
+        if not accepted or not name.strip():
+            return
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            created = self._service.create_branch(root, name)
+        except GitError as exc:
+            QMessageBox.critical(
+                self, "Não foi possível criar a branch", str(exc)
+            )
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self._load_repository(root)
+        self._show_commit_hint(
+            f"Branch '{created}' criada e selecionada.",
+            KIND_TEXT_COLORS[ChangeKind.ADDED],
+        )
+
+    def _rename_branch(self, old: str) -> None:
+        """Pede o nome novo e renomeia a branch (``git branch -m``)."""
+        self._close_branch_popup()
+        if self._snapshot is None:
+            return
+        root = self._snapshot.info.root
+
+        new_name, accepted = QInputDialog.getText(
+            self,
+            "Renomear branch",
+            f"Novo nome para '{old}':",
+            QLineEdit.EchoMode.Normal,
+            old,
+        )
+        if not accepted:
+            return
+        new_name = new_name.strip()
+        if not new_name or new_name == old:
+            return
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            self._service.rename_branch(root, old, new_name)
+        except GitError as exc:
+            QMessageBox.critical(
+                self, "Não foi possível renomear a branch", str(exc)
+            )
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self._load_repository(root)
+
+    def _remove_branch(self, branch: str) -> None:
+        """Confirma e remove a branch (``git branch -d``, seguro)."""
+        self._close_branch_popup()
+        if self._snapshot is None:
+            return
+        root = self._snapshot.info.root
+
+        answer = QMessageBox.question(
+            self,
+            "Remover branch",
+            f"Remover a branch '{branch}'?\n\n"
+            "Só branches já incorporadas a outra podem ser "
+            "removidas (git branch -d); se houver commits não "
+            "incorporados, o Git vai recusar.",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            self._service.delete_branch(root, branch)
+        except GitError as exc:
+            QMessageBox.critical(
+                self, "Não foi possível remover a branch", str(exc)
+            )
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self._load_repository(root)
+
+    def _merge_branch_flow(self, source: str) -> None:
+        """Confirma e faz merge de ``source`` na branch atual."""
+        self._close_branch_popup()
+        if self._snapshot is None:
+            return
+        target = self._snapshot.info.branch
+        if target is None:
+            return
+        root = self._snapshot.info.root
+        head_before = self._snapshot.info.head_hash
+
+        answer = QMessageBox.question(
+            self,
+            "Fazer merge",
+            f"Fazer merge de '{source}' em '{target}'?",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        error: GitError | None = None
+        new_head = ""
+        try:
+            new_head = self._service.merge_branch(root, source)
+        except GitError as exc:
+            error = exc
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self._load_repository(root)
+        if error is not None:
+            QMessageBox.critical(
+                self,
+                "Merge não concluído",
+                f"{error}\n\n"
+                "Se houve conflitos, eles ficaram marcados nos "
+                "arquivos: resolva-os e envie o commit pela caixa "
+                "de mensagem.",
+            )
+            return
+
+        if new_head == head_before:
+            self._show_commit_hint(
+                f"'{source}' já estava incorporada em '{target}' "
+                "— nada para mesclar.",
+                TEXT_MUTED,
+            )
+        else:
+            self._show_commit_hint(
+                f"Merge de '{source}' em '{target}' concluído "
+                f"({new_head[:7]}).",
+                KIND_TEXT_COLORS[ChangeKind.ADDED],
+            )
 
     # ------------------------------------------------------------------
     # Card/tabela de commits (com grafo)

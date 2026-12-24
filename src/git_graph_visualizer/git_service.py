@@ -2,7 +2,8 @@
 
 Leitura (``rev-parse``, ``status --porcelain``, ``log``, ``diff``) e
 escrita pontual e explícita disparada pelo usuário (``add``,
-``restore --staged`` e ``commit`` na área de envio).
+``restore --staged`` e ``commit`` na área de envio; criar, trocar,
+renomear e remover branches e fazer merge pelo seletor de branches).
 """
 
 from __future__ import annotations
@@ -66,6 +67,7 @@ class GitService:
             info=info,
             changes=self.list_changes(info.root),
             commits=self.list_commits(info.root, limit=commit_limit),
+            branches=self.list_branches(info.root),
         )
 
     def resolve_repository(self, path: Path) -> RepositoryInfo:
@@ -95,6 +97,17 @@ class GitService:
             head_hash=head_hash.strip() if head_hash else None,
             is_detached=is_detached,
             principal_branch=self._principal_branch(root, current_branch),
+        )
+
+    def list_branches(self, root: Path) -> tuple[str, ...]:
+        """Nomes das branches locais, na ordem do ``git branch``."""
+        raw = self._run_optional(
+            root, ["branch", "--format=%(refname:short)"]
+        )
+        if raw is None:
+            return ()
+        return tuple(
+            line.strip() for line in raw.splitlines() if line.strip()
         )
 
     def list_changes(self, root: Path) -> tuple[FileChange, ...]:
@@ -250,6 +263,59 @@ class GitService:
             raise GitError("O commit foi criado, mas o HEAD não foi lido.")
         return new_head.strip()
 
+    def _validate_branch_name(self, root: Path, name: str) -> str:
+        """Valida ``name`` via check-ref-format; retorna o nome limpo."""
+        cleaned = name.strip()
+        if not cleaned:
+            raise GitError("O nome da branch não pode ficar vazio.")
+        # --branch expandiria "@{-1}" para a branch anterior; recusar.
+        if "@{" in cleaned:
+            raise GitError(f"Nome de branch inválido: {cleaned!r}")
+        checked = self._run_optional(
+            root, ["check-ref-format", "--branch", cleaned]
+        )
+        if checked is None or not checked.strip():
+            raise GitError(f"Nome de branch inválido: {cleaned!r}")
+        return checked.strip()
+
+    def create_branch(self, root: Path, name: str) -> str:
+        """Cria a branch e já a seleciona (``checkout -b``)."""
+        validated = self._validate_branch_name(root, name)
+        self._run(root, ["checkout", "-b", validated])
+        return validated
+
+    def checkout_branch(self, root: Path, branch: str) -> None:
+        """Seleciona uma branch existente (``git checkout``)."""
+        self._run(root, ["checkout", branch])
+
+    def rename_branch(self, root: Path, old: str, new: str) -> str:
+        """Renomeia a branch (``git branch -m``); retorna o nome novo."""
+        validated = self._validate_branch_name(root, new)
+        if validated == old:
+            return old
+        self._run(root, ["branch", "-m", old, validated])
+        return validated
+
+    def delete_branch(self, root: Path, branch: str) -> None:
+        """Remove a branch (``git branch -d``, só se já incorporada)."""
+        current = self._run_optional(
+            root, ["symbolic-ref", "--short", "-q", "HEAD"]
+        )
+        if current is not None and current.strip() == branch:
+            raise GitError(
+                f"Não é possível remover a branch atual '{branch}'; "
+                "selecione outra branch primeiro."
+            )
+        self._run(root, ["branch", "-d", branch])
+
+    def merge_branch(self, root: Path, source: str) -> str:
+        """Faz merge de ``source`` na branch atual; retorna o novo HEAD."""
+        self._run(root, ["merge", "--no-edit", source])
+        new_head = self._run_optional(root, ["rev-parse", "HEAD"])
+        if new_head is None:
+            raise GitError("O merge foi feito, mas o HEAD não foi lido.")
+        return new_head.strip()
+
     @staticmethod
     def _paths_of(changes: tuple[FileChange, ...]) -> list[str]:
         """Caminhos únicos (origem + destino em renomeações), em ordem."""
@@ -335,12 +401,7 @@ class GitService:
         return entries
 
     def _local_branch_names(self, root: Path) -> set[str]:
-        raw = self._run_optional(
-            root, ["branch", "--format=%(refname:short)"]
-        )
-        if raw is None:
-            return set()
-        return {line.strip() for line in raw.splitlines() if line.strip()}
+        return set(self.list_branches(root))
 
     def _principal_branch(
         self, root: Path, current_branch: str | None
@@ -452,7 +513,7 @@ class GitService:
                 "O executável 'git' não foi encontrado no PATH."
             ) from exc
         if result.returncode != 0:
-            detail = result.stderr.strip()
+            detail = result.stderr.strip() or result.stdout.strip()
             message = error_message or f"git {args[0]} falhou: {detail}"
             raise error_class(message)
         return result.stdout
