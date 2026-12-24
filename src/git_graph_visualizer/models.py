@@ -63,6 +63,11 @@ class FileChange:
         return self.path
 
     @property
+    def is_staged(self) -> bool:
+        """True se há algo preparado (coluna do índice diferente de vazio/?)."""
+        return self.index_status not in (" ", "?")
+
+    @property
     def xy_code(self) -> str:
         """Código XY cru do porcelain (ex.: ``M ``, ``AM``, ``??``)."""
         return f"{self.index_status}{self.worktree_status}"

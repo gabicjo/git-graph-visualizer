@@ -1,7 +1,8 @@
-"""Leitura de repositórios Git via subprocess (somente leitura).
+"""Acesso a repositórios Git locais via subprocess.
 
-Nenhum comando aqui escreve no repositório: apenas consultas
-(``rev-parse``, ``status --porcelain``, ``log``).
+Leitura (``rev-parse``, ``status --porcelain``, ``log``, ``diff``) e
+escrita pontual e explícita disparada pelo usuário (``add``,
+``restore --staged`` e ``commit`` na área de envio).
 """
 
 from __future__ import annotations
@@ -214,6 +215,50 @@ class GitService:
                 )
             )
         return tuple(changes)
+
+    # ------------------------------------------------------------------
+    # Escrita (sempre disparada explicitamente pelo usuário)
+    # ------------------------------------------------------------------
+    def stage_changes(self, root: Path, changes: tuple[FileChange, ...]) -> None:
+        """Prepara arquivos (``git add -- <paths>``), incluindo renomeações."""
+        paths = self._paths_of(changes)
+        if paths:
+            self._run(root, ["add", "--", *paths])
+
+    def unstage_changes(self, root: Path, changes: tuple[FileChange, ...]) -> None:
+        """Desprepara arquivos (``git restore --staged -- <paths>``)."""
+        paths = self._paths_of(changes)
+        if paths:
+            self._run(root, ["restore", "--staged", "--", *paths])
+
+    def commit_staged(self, root: Path, message: str) -> str:
+        """Comita apenas o que já está preparado; retorna o hash novo."""
+        return self._commit_with_message(root, message)
+
+    def commit_all(self, root: Path, message: str) -> str:
+        """Prepara tudo (``git add .``) e comita; retorna o hash novo."""
+        self._run(root, ["add", "."])
+        return self._commit_with_message(root, message)
+
+    def _commit_with_message(self, root: Path, message: str) -> str:
+        text = message.strip()
+        if not text:
+            raise GitError("A mensagem do commit não pode ficar vazia.")
+        self._run(root, ["commit", "-m", text])
+        new_head = self._run_optional(root, ["rev-parse", "HEAD"])
+        if new_head is None:
+            raise GitError("O commit foi criado, mas o HEAD não foi lido.")
+        return new_head.strip()
+
+    @staticmethod
+    def _paths_of(changes: tuple[FileChange, ...]) -> list[str]:
+        """Caminhos únicos (origem + destino em renomeações), em ordem."""
+        paths: list[str] = []
+        for change in changes:
+            for path in (change.previous_path, change.path):
+                if path and path not in paths:
+                    paths.append(path)
+        return paths
 
     # ------------------------------------------------------------------
     # Internos
