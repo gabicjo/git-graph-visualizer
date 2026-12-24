@@ -421,7 +421,9 @@ class MainWindow(QMainWindow):
         )
         self._commits_table.installEventFilter(self)
         self._commits_table.setWordWrap(False)
-        self._commits_table.setMinimumHeight(170)
+        # Altura mínima para cerca de 10 commits (10 × 32 px + cabeçalho);
+        # acima disso a tabela rola internamente.
+        self._commits_table.setMinimumHeight(350)
         self._commits_table.setItemDelegateForColumn(0, self._graph_delegate)
         self._message_delegate = CommitMessageDelegate(self)
         self._message_delegate.set_focus_color(
