@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 
 from .config import AppConfig, load_config, save_config
 from .git_service import GitError, GitNotFoundError, GitService
+from .opener import OpenError, open_file, open_folder
 from .graph import GraphRow, lane_color, layout_graph, set_lane_colors
 from .graph_delegate import (
     CommitMessageDelegate,
@@ -279,6 +280,9 @@ class MainWindow(QMainWindow):
         )
         self._status_list.setUniformItemSizes(False)
         self._status_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._status_list.itemDoubleClicked.connect(
+            self._on_status_item_double_clicked
+        )
 
         self._status_clean_label = QLabel(
             "Working tree limpa — nenhum arquivo difere do último commit.",
@@ -424,6 +428,9 @@ class MainWindow(QMainWindow):
         self._commit_files_list.setObjectName("CommitFilesList")
         self._commit_files_list.setMaximumHeight(200)
         self._commit_files_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._commit_files_list.itemDoubleClicked.connect(
+            self._on_commit_file_double_clicked
+        )
 
         self._detail_empty_label = QLabel("", panel)
         self._detail_empty_label.setObjectName("Muted")
@@ -655,6 +662,7 @@ class MainWindow(QMainWindow):
             previous_was_staged = change.is_staged
             item = QListWidgetItem(self._status_list)
             item.setSizeHint(QSize(0, 34))
+            item.setData(Qt.ItemDataRole.UserRole, change)
             item.setToolTip(
                 f"{change.display_path}\n"
                 f"staged: {change.index_status}  •  "
@@ -727,6 +735,12 @@ class MainWindow(QMainWindow):
         layout.addWidget(path_label, stretch=1)
         layout.addWidget(xy_label)
 
+        open_button, folder_button = self._make_open_buttons(
+            row, change.path, kind
+        )
+        layout.addWidget(open_button)
+        layout.addWidget(folder_button)
+
         unstage_only = fully_prepared
         toggle_button = QPushButton(
             "[ Despreparar ]" if unstage_only else "[ Preparar ]", row
@@ -742,6 +756,71 @@ class MainWindow(QMainWindow):
         )
         layout.addWidget(toggle_button)
         return row
+
+    def _make_open_buttons(
+        self, parent: QWidget, path: str, kind: ChangeKind
+    ) -> tuple[QPushButton, QPushButton]:
+        """Botões [ Abrir ] e [ Pasta ] para uma linha de arquivo."""
+        open_button = QPushButton("[ Abrir ]", parent)
+        open_button.setStyleSheet("padding: 2px 8px;")
+        if kind is ChangeKind.DELETED:
+            open_button.setToolTip(
+                "Arquivo removido — abre a pasta que o continha"
+            )
+        else:
+            open_button.setToolTip(
+                "Abre o arquivo no editor configurado (ou padrão)"
+            )
+        open_button.clicked.connect(
+            lambda _checked=False, p=path, k=kind: self._open_file_change(p, k)
+        )
+
+        folder_button = QPushButton("[ Pasta ]", parent)
+        folder_button.setStyleSheet("padding: 2px 8px;")
+        folder_button.setToolTip(
+            "Abre a pasta que contém o arquivo no gerenciador de arquivos"
+        )
+        folder_button.clicked.connect(
+            lambda _checked=False, p=path: self._open_change_folder(p)
+        )
+        return open_button, folder_button
+
+    def _on_status_item_double_clicked(self, item: QListWidgetItem) -> None:
+        change = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(change, FileChange):
+            self._open_file_change(change.path, change.kind)
+
+    def _on_commit_file_double_clicked(self, item: QListWidgetItem) -> None:
+        change = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(change, CommitFileChange):
+            self._open_file_change(change.path, change.kind)
+
+    def _open_file_change(self, relative_path: str, kind: ChangeKind) -> None:
+        """Abre o arquivo no editor; removido/ausente abre a pasta."""
+        if self._snapshot is None:
+            return
+        try:
+            open_file(
+                self._snapshot.info.root,
+                relative_path,
+                deleted=kind is ChangeKind.DELETED,
+                editor=self._config.editor,
+            )
+        except OpenError as exc:
+            QMessageBox.warning(
+                self, "Não foi possível abrir o arquivo", str(exc)
+            )
+
+    def _open_change_folder(self, relative_path: str) -> None:
+        """Abre a pasta que contém o arquivo no gerenciador de arquivos."""
+        if self._snapshot is None:
+            return
+        try:
+            open_folder(self._snapshot.info.root, relative_path)
+        except OpenError as exc:
+            QMessageBox.warning(
+                self, "Não foi possível abrir a pasta", str(exc)
+            )
 
     def _toggle_file_prepared(self, change: FileChange) -> None:
         """Prepara (ou desprepara, se já estiver só staged) um arquivo."""
@@ -1601,6 +1680,7 @@ class MainWindow(QMainWindow):
             else f"+{change.additions} / -{change.deletions} linhas"
         )
         item.setToolTip(f"{change.display_path}\n{lines_tooltip}")
+        item.setData(Qt.ItemDataRole.UserRole, change)
         self._commit_files_list.addItem(item)
         self._commit_files_list.setItemWidget(
             item, self._make_commit_change_row(change)
@@ -1641,6 +1721,11 @@ class MainWindow(QMainWindow):
         else:
             layout.addWidget(self._make_lines_label(change.additions, "+"))
             layout.addWidget(self._make_lines_label(change.deletions, "-"))
+        open_button, folder_button = self._make_open_buttons(
+            row, change.path, kind
+        )
+        layout.addWidget(open_button)
+        layout.addWidget(folder_button)
         return row
 
     def _make_lines_label(self, count: int | None, sign: str) -> QLabel:
