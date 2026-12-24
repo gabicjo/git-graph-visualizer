@@ -41,6 +41,21 @@ para e os arquivos conflitando aparecem no status para resolver e enviar.
   `status --porcelain`, `log`, `diff`; escrita apenas com as ações explícitas
   de preparar/enviar da UI)
 
+## Instalação no sistema
+
+Use o `install.sh` para instalar a aplicação na sua máquina, em qualquer
+distro Linux com glibc:
+
+```bash
+./install.sh          # instala em ~/.local (sem root)
+sudo ./install.sh     # instala em /usr/local (root)
+```
+
+O script instala o `git` se faltar (pelo gerenciador de pacotes da distro),
+instala o `uv` se faltar, cria um ambiente isolado com Python 3.15 e PySide6,
+cria o comando `git-graph-visualizer` no `PATH` e um atalho no menu de
+aplicativos. Requer internet na instalação.
+
 ## Como rodar
 
 ```bash
