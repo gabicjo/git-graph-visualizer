@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -46,6 +47,7 @@ from .models import (
     RepositorySnapshot,
 )
 from .theme import (
+    ACCENT_TEXT,
     BORDER,
     KIND_TEXT_COLORS,
     MONO_FONT,
@@ -87,6 +89,7 @@ class MainWindow(QMainWindow):
         self._graph_rows: tuple[GraphRow, ...] = ()
         self._commit_detail_open = False
         self._closing_commit_detail = False
+        self._commit_armed = False
 
         self.setWindowTitle("Git Graph Visualizer")
         self.resize(1000, 820)
@@ -218,7 +221,7 @@ class MainWindow(QMainWindow):
 
         self._status_list = QListWidget(card)
         self._status_list.setObjectName("StatusList")
-        self._status_list.setMaximumHeight(220)
+        self._status_list.setMaximumHeight(175)
         self._status_list.setUniformItemSizes(False)
         self._status_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
@@ -230,7 +233,42 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(self._status_list)
         layout.addWidget(self._status_clean_label)
+        layout.addWidget(self._build_commit_composer(card))
         return card
+
+    def _build_commit_composer(self, parent: QWidget) -> QFrame:
+        """Caixa de mensagem + [ Enviar ] + dica do que será enviado."""
+        wrapper = QFrame(parent)
+        wrapper.setObjectName("CommitComposer")
+        layout = QVBoxLayout(wrapper)
+        layout.setContentsMargins(0, 10, 0, 0)
+        layout.setSpacing(6)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self._commit_message_edit = QLineEdit(wrapper)
+        self._commit_message_edit.setPlaceholderText("Mensagem do commit…")
+        self._commit_message_edit.returnPressed.connect(
+            self._request_send_commit
+        )
+        self._commit_message_edit.textChanged.connect(
+            self._on_commit_message_changed
+        )
+
+        self._send_button = QPushButton("[ Enviar ]", wrapper)
+        self._send_button.setObjectName("PrimaryButton")
+        self._send_button.setEnabled(False)
+        self._send_button.clicked.connect(self._request_send_commit)
+
+        row.addWidget(self._commit_message_edit, stretch=1)
+        row.addWidget(self._send_button)
+        layout.addLayout(row)
+
+        self._commit_hint_label = QLabel("", wrapper)
+        self._commit_hint_label.setObjectName("Faint")
+        self._commit_hint_label.setWordWrap(True)
+        layout.addWidget(self._commit_hint_label)
+        return wrapper
 
     def _build_commits_card(self) -> QFrame:
         card, layout, self._commits_count_chip = self._make_card("Commits", self)
@@ -372,6 +410,7 @@ class MainWindow(QMainWindow):
             QApplication.restoreOverrideCursor()
 
         self._snapshot = snapshot
+        self._disarm_commit_confirmation()
         self._current_path = snapshot.info.root
         self._repo_name_label.setText(snapshot.info.name)
         self._branch_label.setText(snapshot.info.branch_label)
@@ -409,6 +448,8 @@ class MainWindow(QMainWindow):
             )
             self._status_list.addItem(item)
             self._status_list.setItemWidget(item, self._make_change_row(change))
+
+        self._update_commit_hint()
 
     def _add_status_separator(self) -> None:
         """Linha divisória entre arquivos preparados e não-preparados."""
@@ -511,6 +552,134 @@ class MainWindow(QMainWindow):
             QApplication.restoreOverrideCursor()
 
         self._load_repository(root)
+
+    # ------------------------------------------------------------------
+    # Envio do commit (caixa de mensagem + [ Enviar ], em dois passos)
+    # ------------------------------------------------------------------
+    def _staged_changes(self) -> tuple[FileChange, ...]:
+        if self._snapshot is None:
+            return ()
+        return tuple(c for c in self._snapshot.changes if c.is_staged)
+
+    def _show_commit_hint(self, text: str, color: str | None = None) -> None:
+        self._commit_hint_label.setText(text)
+        self._commit_hint_label.setStyleSheet(
+            f"color: {color};" if color else ""
+        )
+
+    def _update_commit_hint(self) -> None:
+        """Dica padrão conforme preparados/total e estado do [ Enviar ]."""
+        if self._snapshot is None:
+            self._send_button.setEnabled(False)
+            self._show_commit_hint(
+                "Selecione um repositório para enviar commits."
+            )
+            return
+
+        changes = self._snapshot.changes
+        staged = self._staged_changes()
+        self._send_button.setEnabled(bool(changes))
+        if not changes:
+            self._show_commit_hint("Nenhuma alteração para enviar.")
+        elif staged:
+            noun = "arquivo preparado" if len(staged) == 1 else "arquivos preparados"
+            self._show_commit_hint(
+                f"{len(staged)} {noun} — [ Enviar ] envia só eles."
+            )
+        else:
+            noun = "alteração" if len(changes) == 1 else "alterações"
+            self._show_commit_hint(
+                f"Nenhum arquivo preparado — [ Enviar ] faz git add . "
+                f"e envia {'a' if len(changes) == 1 else 'as'} "
+                f"{len(changes)} {noun}."
+            )
+
+    def _disarm_commit_confirmation(self) -> None:
+        self._commit_armed = False
+        self._send_button.setText("[ Enviar ]")
+        self._update_commit_hint()
+
+    def _on_commit_message_changed(self, _text: str) -> None:
+        if self._commit_armed:
+            self._disarm_commit_confirmation()
+
+    def _request_send_commit(self) -> None:
+        """Primeiro passo arma; o segundo (Enter/clique) executa."""
+        if self._snapshot is None:
+            return
+
+        message = self._commit_message_edit.text().strip()
+        if not self._snapshot.changes:
+            self._commit_armed = False
+            self._send_button.setText("[ Enviar ]")
+            self._show_commit_hint("Nada para enviar: nenhuma alteração.")
+            return
+        if not message:
+            self._commit_armed = False
+            self._send_button.setText("[ Enviar ]")
+            self._show_commit_hint(
+                "Digite a mensagem do commit antes de enviar.",
+                ACCENT_TEXT,
+            )
+            self._commit_message_edit.setFocus()
+            return
+
+        staged = self._staged_changes()
+        if not self._commit_armed:
+            self._commit_armed = True
+            self._send_button.setText("[ Confirmar? ]")
+            if staged:
+                description = (
+                    f"do {len(staged)} arquivo preparado"
+                    if len(staged) == 1
+                    else f"dos {len(staged)} arquivos preparados"
+                )
+            else:
+                noun = (
+                    "alteração" if len(self._snapshot.changes) == 1 else "alterações"
+                )
+                description = (
+                    f"de {'a' if len(self._snapshot.changes) == 1 else 'as'} "
+                    f"{len(self._snapshot.changes)} {noun} (git add .)"
+                )
+            self._show_commit_hint(
+                f"Confirmar envio {description} com '{message}'? "
+                "Pressione Enter de novo ou clique em [ Confirmar? ].",
+                ACCENT_TEXT,
+            )
+            return
+
+        self._execute_commit(message, staged_only=bool(staged))
+
+    def _execute_commit(self, message: str, *, staged_only: bool) -> None:
+        if self._snapshot is None:
+            return
+        root = self._snapshot.info.root
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        error: GitError | None = None
+        new_hash = ""
+        try:
+            if staged_only:
+                new_hash = self._service.commit_staged(root, message)
+            else:
+                new_hash = self._service.commit_all(root, message)
+        except GitError as exc:
+            error = exc
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        if error is not None:
+            self._disarm_commit_confirmation()
+            QMessageBox.critical(self, "Falha ao enviar o commit", str(error))
+            return
+
+        self._commit_message_edit.clear()
+        self._load_repository(root)
+        self._show_commit_hint(
+            f"Commit {new_hash[:7]} criado: {message}",
+            KIND_TEXT_COLORS[ChangeKind.ADDED],
+        )
 
     # ------------------------------------------------------------------
     # Card/tabela de commits (com grafo)

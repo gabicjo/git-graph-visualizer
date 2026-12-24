@@ -1,8 +1,8 @@
 # Git Graph Visualizer
 
 Visualizador desktop de repositórios Git locais, em **Python 3 + Qt6 (PySide6)**.
-A v1 é **somente leitura**: selecione a pasta de um repositório e veja, num
-design system dark inspirado nas referências em `inspo/`:
+Selecione a pasta de um repositório e veja, num design system dark inspirado
+nas referências em `inspo/`:
 
 - **Topo** — nome do repositório e branch atual (ou `detached @ <hash>`);
 - **Arquivos alterados** — `git status` em relação ao último commit, com
@@ -17,12 +17,21 @@ design system dark inspirado nas referências em `inspo/`:
 
 O botão **Atualizar** (ou `F5`) recarrega status e commits manualmente.
 
+Também é possível **manipular o repositório** pelo card de arquivos:
+`[ Preparar ]`/`[ Despreparar ]` roda `git add`/`git restore --staged` no
+arquivo da linha (preparados ficam no topo, separados por uma linha), e a
+caixa de mensagem com `[ Enviar ]` cria o commit — só dos preparados, ou de
+todas as alterações via `git add .` quando nada está preparado. O envio pede
+confirmação em dois passos (Enter ou clique de novo) e limpa a caixa ao
+concluir.
+
 ## Requisitos
 
 - [uv](https://docs.astral.sh/uv/) (o projeto é gerenciado com `uv`)
 - Python 3.15+ (resolvido automaticamente pelo `uv`)
-- `git` disponível no `PATH` — toda a leitura é feita via subprocess
-  (`rev-parse`, `status --porcelain`, `log`); nada é escrito no repositório
+- `git` disponível no `PATH` — tudo é feito via subprocess (`rev-parse`,
+  `status --porcelain`, `log`, `diff`; escrita apenas com as ações explícitas
+  de preparar/enviar da UI)
 
 ## Como rodar
 
@@ -48,7 +57,7 @@ src/git_graph_visualizer/
 
 ## Fora do escopo da v1
 
-Stage/commit/pull, difflines de conteúdo, busca e filtro de commits,
+Pull/push, difflines de conteúdo, busca e filtro de commits,
 carregamento incremental além de 100 commits, tema claro, persistir a
 última pasta aberta. O grafo desenha branches e merges existentes;
 tags/branches aparecem no tooltip da mensagem do commit.

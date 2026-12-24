@@ -199,6 +199,22 @@ QLabel#TotalRemoved {{
     font-weight: 700;
 }}
 
+QFrame#CommitComposer {{
+    border-top: 1px solid {BORDER};
+    background-color: transparent;
+}}
+
+QLineEdit {{
+    background-color: {SELECTED};
+    border: 1px solid {BORDER};
+    border-radius: 0px;
+    padding: 7px 10px;
+    selection-background-color: {ACCENT};
+    selection-color: #FFFFFF;
+}}
+
+QLineEdit:focus {{ border: 1px solid {ACCENT}; }}
+
 QLabel#StatusBadge {{
     border-radius: 0px;
     padding: 2px 0px;
