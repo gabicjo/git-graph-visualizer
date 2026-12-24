@@ -7,7 +7,9 @@ authors = [
     { name = "gabicjo", email = "gabriebs@proton.me" }
 ]
 requires-python = ">=3.15"
-dependencies = []
+dependencies = [
+    "pyside6-essentials>=6.12.1",
+]
 
 [project.scripts]
 git-graph-visualizer = "git_graph_visualizer:main"
