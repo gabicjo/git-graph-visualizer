@@ -108,15 +108,17 @@ echo "gerado: ${PKG}_${VERSION}_amd64.deb"
 
 # --------------------------------------------------------------------------
 log "pacote .rpm"
-RPM_TOP="$WORK/rpm"
+# rpmbuild não aceita parênteses/espaços no _topdir (a expansão sai sem
+# aspas no script de %install), então usa um diretório temporário.
+RPM_TOP="$(mktemp -d /tmp/ggv-rpm.XXXXXX)"
 mkdir -p "$RPM_TOP"/{SOURCES,SPECS,BUILD,BUILDROOT,RPMS,SRPMS}
 tar -C "$STAGE" --owner=0 --group=0 --numeric-owner -czf "$RPM_TOP/SOURCES/stage.tar.gz" .
 sed "s|@VERSION@|$VERSION|g" "$ROOT/packaging/$PKG.spec.in" > "$RPM_TOP/SPECS/$PKG.spec"
 rpmbuild -bb --quiet \
     --define "_topdir $RPM_TOP" \
-    --define "_rpmdir $WORK/rpm-out" \
     "$RPM_TOP/SPECS/$PKG.spec" >/dev/null
-find "$WORK/rpm-out" -name '*.rpm' -exec cp -v {} "$OUT/" \;
+find "$RPM_TOP/RPMS" -name '*.rpm' -exec cp -v {} "$OUT/" \;
+rm -rf "$RPM_TOP"
 
 # --------------------------------------------------------------------------
 log "pacote .AppImage"
