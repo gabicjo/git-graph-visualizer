@@ -1,0 +1,192 @@
+"""Design system dark do aplicativo (tokens + QSS).
+
+Extraído das imagens de referência em ``inspo/``: fundo quase-preto,
+cards arredondados com borda sutil, chips/badges translúcidos,
+texto secundário acinzentado e acentos coloridos contidos.
+"""
+
+from __future__ import annotations
+
+from .models import ChangeKind
+
+# ----------------------------------------------------------------------
+# Tokens
+# ----------------------------------------------------------------------
+BG = "#0F0F11"
+CARD = "#19191D"
+CARD_HOVER = "#212126"
+SELECTED = "#232329"
+BORDER = "#26262C"
+TEXT = "#EDEDEF"
+TEXT_MUTED = "#9B9BA4"
+TEXT_FAINT = "#6E6E78"
+ACCENT = "#4C8DFF"
+ACCENT_HOVER = "#6AA3FF"
+
+MONO_FONT = "monospace"
+
+# Cor de texto por tipo de mudança (badges do card de arquivos).
+KIND_TEXT_COLORS: dict[ChangeKind, str] = {
+    ChangeKind.ADDED: "#5BD39A",
+    ChangeKind.MODIFIED: "#6EA8FF",
+    ChangeKind.DELETED: "#F07171",
+    ChangeKind.RENAMED: "#E8A44A",
+    ChangeKind.COPIED: "#A987E8",
+    ChangeKind.UNTRACKED: "#9B9BA4",
+    ChangeKind.UNKNOWN: "#E5C04B",
+}
+
+
+def _rgba(hex_color: str, alpha: float) -> str:
+    """Converte ``#RRGGBB`` para ``rgba(r, g, b, alpha)`` do QSS."""
+    red = int(hex_color[1:3], 16)
+    green = int(hex_color[3:5], 16)
+    blue = int(hex_color[5:7], 16)
+    return f"rgba({red}, {green}, {blue}, {alpha:.2f})"
+
+
+def _badge_rules() -> str:
+    """Regras QSS dos badges de status, uma por ChangeKind."""
+    lines = []
+    for kind, color in KIND_TEXT_COLORS.items():
+        lines.append(
+            f'QLabel#StatusBadge[statusKind="{kind.value}"] {{'
+            f" background-color: {_rgba(color, 0.15)};"
+            f" color: {color}; }}"
+        )
+    return "\n".join(lines)
+
+
+def stylesheet() -> str:
+    """Retorna a folha de estilo completa do aplicativo."""
+    return f"""
+* {{
+    font-family: "Inter", "Segoe UI", "Noto Sans", sans-serif;
+    font-size: 13px;
+    color: {TEXT};
+}}
+
+QMainWindow, QWidget#Central {{
+    background-color: {BG};
+}}
+
+QFrame#Card {{
+    background-color: {CARD};
+    border: 1px solid {BORDER};
+    border-radius: 12px;
+}}
+
+QLabel#RepoName {{
+    font-size: 20px;
+    font-weight: 600;
+}}
+
+QLabel#BranchPill {{
+    background-color: {_rgba(ACCENT, 0.16)};
+    color: {ACCENT};
+    border-radius: 8px;
+    padding: 3px 10px;
+    font-weight: 600;
+    font-size: 12px;
+}}
+
+QLabel#SectionTitle {{
+    font-size: 14px;
+    font-weight: 600;
+}}
+
+QLabel#CountChip {{
+    background-color: {SELECTED};
+    color: {TEXT_MUTED};
+    border-radius: 7px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+
+QLabel#Muted {{ color: {TEXT_MUTED}; }}
+QLabel#Faint {{ color: {TEXT_FAINT}; }}
+
+QLabel#EmptyTitle {{
+    font-size: 16px;
+    font-weight: 600;
+}}
+
+QPushButton {{
+    background-color: {SELECTED};
+    border: 1px solid {BORDER};
+    border-radius: 9px;
+    padding: 7px 14px;
+    font-weight: 600;
+}}
+
+QPushButton:hover {{ background-color: {CARD_HOVER}; }}
+QPushButton:pressed {{ background-color: {BORDER}; }}
+QPushButton:disabled {{
+    color: {TEXT_FAINT};
+    background-color: transparent;
+}}
+
+QPushButton#PrimaryButton {{
+    background-color: {ACCENT};
+    border: 1px solid {ACCENT};
+    color: #FFFFFF;
+}}
+
+QPushButton#PrimaryButton:hover {{ background-color: {ACCENT_HOVER}; }}
+
+QListWidget#StatusList, QTableWidget#CommitsTable {{
+    background-color: transparent;
+    border: none;
+    outline: none;
+}}
+
+QListWidget#StatusList::item {{
+    border-radius: 8px;
+    padding: 2px 6px;
+}}
+
+QListWidget#StatusList::item:selected {{ background-color: {SELECTED}; }}
+
+QLabel#StatusBadge {{
+    border-radius: 6px;
+    padding: 2px 0px;
+    font-weight: 700;
+    font-size: 11px;
+}}
+
+{_badge_rules()}
+
+QTableWidget#CommitsTable::item {{
+    border: none;
+    padding: 4px 8px;
+}}
+
+QTableWidget#CommitsTable::item:selected {{ background-color: {SELECTED}; }}
+
+QHeaderView::section {{
+    background-color: transparent;
+    border: none;
+    color: {TEXT_FAINT};
+    font-size: 11px;
+    font-weight: 600;
+    padding: 6px 8px;
+}}
+
+QScrollBar:vertical {{
+    background: transparent;
+    width: 10px;
+    margin: 2px;
+}}
+
+QScrollBar::handle:vertical {{
+    background: {BORDER};
+    border-radius: 5px;
+    min-height: 24px;
+}}
+
+QScrollBar::handle:vertical:hover {{ background: {TEXT_FAINT}; }}
+
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
+"""
