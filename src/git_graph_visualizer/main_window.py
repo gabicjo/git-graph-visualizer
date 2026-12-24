@@ -46,6 +46,7 @@ from .models import (
     RepositorySnapshot,
 )
 from .theme import (
+    BORDER,
     KIND_TEXT_COLORS,
     MONO_FONT,
     TEXT_FAINT,
@@ -218,7 +219,7 @@ class MainWindow(QMainWindow):
         self._status_list = QListWidget(card)
         self._status_list.setObjectName("StatusList")
         self._status_list.setMaximumHeight(220)
-        self._status_list.setUniformItemSizes(True)
+        self._status_list.setUniformItemSizes(False)
         self._status_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         self._status_clean_label = QLabel(
@@ -391,9 +392,14 @@ class MainWindow(QMainWindow):
         self._status_clean_label.setVisible(not changes)
         self._status_list.setVisible(bool(changes))
 
-        # Preparados primeiro (ordem estável dentro de cada grupo).
+        # Preparados primeiro (ordem estável dentro de cada grupo),
+        # separados dos não-preparados por uma linha.
         ordered_changes = sorted(changes, key=lambda change: not change.is_staged)
+        previous_was_staged = False
         for change in ordered_changes:
+            if previous_was_staged and not change.is_staged:
+                self._add_status_separator()
+            previous_was_staged = change.is_staged
             item = QListWidgetItem(self._status_list)
             item.setSizeHint(QSize(0, 34))
             item.setToolTip(
@@ -403,6 +409,25 @@ class MainWindow(QMainWindow):
             )
             self._status_list.addItem(item)
             self._status_list.setItemWidget(item, self._make_change_row(change))
+
+    def _add_status_separator(self) -> None:
+        """Linha divisória entre arquivos preparados e não-preparados."""
+        item = QListWidgetItem(self._status_list)
+        item.setSizeHint(QSize(0, 12))
+        item.setFlags(Qt.ItemFlag.NoItemFlags)
+        item.setToolTip("")
+
+        container = QWidget(self._status_list)
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(6, 5, 6, 5)
+        line = QFrame(container)
+        line.setFrameShape(QFrame.Shape.HLine)
+        line.setFixedHeight(1)
+        line.setStyleSheet(f"background-color: {BORDER}; border: none;")
+        layout.addWidget(line)
+
+        self._status_list.addItem(item)
+        self._status_list.setItemWidget(item, container)
 
     def _make_change_row(self, change: FileChange) -> QWidget:
         kind = change.kind
