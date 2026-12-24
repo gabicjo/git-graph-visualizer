@@ -101,6 +101,37 @@ class CommitInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class CommitFileChange:
+    """Um arquivo alterado por um commit, com o tamanho do diff.
+
+    Attributes:
+        path: Caminho atual (para renomeação, o destino).
+        kind: Tipo predominante da mudança.
+        additions: Linhas adicionadas; ``None`` para arquivos binários.
+        deletions: Linhas removidas; ``None`` para arquivos binários.
+        previous_path: Caminho anterior, apenas em renomeações/cópias.
+    """
+
+    path: str
+    kind: ChangeKind
+    additions: int | None
+    deletions: int | None
+    previous_path: str | None = None
+
+    @property
+    def display_path(self) -> str:
+        """Caminho para exibição (`antigo → novo` em renomeações)."""
+        if self.previous_path:
+            return f"{self.previous_path} → {self.path}"
+        return self.path
+
+    @property
+    def is_binary(self) -> bool:
+        """True se o diff é binário (sem contagem de linhas)."""
+        return self.additions is None or self.deletions is None
+
+
+@dataclass(frozen=True, slots=True)
 class RepositoryInfo:
     """Identidade do repositório resolvido a partir de uma pasta."""
 

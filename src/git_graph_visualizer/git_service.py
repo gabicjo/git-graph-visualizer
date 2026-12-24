@@ -9,9 +9,19 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from .models import CommitInfo, FileChange, RepositoryInfo, RepositorySnapshot
+from .models import (
+    ChangeKind,
+    CommitFileChange,
+    CommitInfo,
+    FileChange,
+    RepositoryInfo,
+    RepositorySnapshot,
+)
 
 DEFAULT_COMMIT_LIMIT = 100
+
+# Hash da árvore vazia do Git (pai virtual de commits-raiz).
+EMPTY_TREE_HASH = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 # Separadores do formato de `git log`: unidade/basename de registro
 # improváveis de aparecer numa mensagem de commit.
@@ -161,9 +171,120 @@ class GitService:
             )
         return tuple(commits)
 
+    def list_commit_changes(
+        self, root: Path, commit: CommitInfo
+    ) -> tuple[CommitFileChange, ...]:
+        """Arquivos alterados por um commit, com linhas ``+``/``-``.
+
+        O diff é do primeiro pai (ou da árvore vazia, em commits-raiz)
+        até o commit — comportamento convencional para merges.
+        Duas consultas (`--name-status` e `--numstat`, ambas `-z`)
+        são combinadas por posição; a ordem é a mesma nas duas.
+        """
+        parent = commit.parents[0] if commit.parents else EMPTY_TREE_HASH
+        common = ["-z", "--find-renames", parent, commit.hash, "--"]
+
+        statuses = self._parse_name_status(
+            self._run_bytes(root, ["diff", "--name-status", *common])
+        )
+        numstats = self._parse_numstat(
+            self._run_bytes(root, ["diff", "--numstat", *common])
+        )
+        if len(statuses) != len(numstats):
+            raise GitError(
+                "Contagens de status/numstat divergiram para o commit "
+                f"{commit.short_hash}."
+            )
+
+        changes: list[CommitFileChange] = []
+        for (kind_letter, previous_path, path), (additions, deletions) in zip(
+            statuses, numstats, strict=True
+        ):
+            changes.append(
+                CommitFileChange(
+                    path=path,
+                    kind=self._kind_from_letter(kind_letter),
+                    additions=additions,
+                    deletions=deletions,
+                    previous_path=previous_path,
+                )
+            )
+        return tuple(changes)
+
     # ------------------------------------------------------------------
     # Internos
     # ------------------------------------------------------------------
+    @staticmethod
+    def _kind_from_letter(letter: str) -> ChangeKind:
+        match letter:
+            case "A":
+                return ChangeKind.ADDED
+            case "D":
+                return ChangeKind.DELETED
+            case "R":
+                return ChangeKind.RENAMED
+            case "C":
+                return ChangeKind.COPIED
+            case "M" | "T":
+                return ChangeKind.MODIFIED
+            case _:
+                return ChangeKind.UNKNOWN
+
+    @staticmethod
+    def _parse_name_status(
+        raw: bytes,
+    ) -> list[tuple[str, str | None, str]]:
+        """Parseia `--name-status -z`: (letra, caminho anterior, caminho)."""
+        tokens = [t for t in raw.split(b"\x00") if t]
+        entries: list[tuple[str, str | None, str]] = []
+        index = 0
+        while index < len(tokens):
+            status = tokens[index].decode("utf-8", errors="surrogateescape")
+            index += 1
+            letter = status[0]
+            if letter in ("R", "C"):
+                previous = tokens[index].decode(
+                    "utf-8", errors="surrogateescape"
+                )
+                path = tokens[index + 1].decode(
+                    "utf-8", errors="surrogateescape"
+                )
+                index += 2
+                entries.append((letter, previous, path))
+            else:
+                path = tokens[index].decode("utf-8", errors="surrogateescape")
+                index += 1
+                entries.append((letter, None, path))
+        return entries
+
+    @staticmethod
+    def _parse_numstat(raw: bytes) -> list[tuple[int | None, int | None]]:
+        """Parseia `--numstat -z`: (linhas adicionadas, linhas removidas).
+
+        Renomeações vêm como ``add<TAB>del<TAB><NUL>origem<NUL>destino``;
+        binários trazem ``-`` nos dois campos (viram ``None``).
+        """
+        tokens = raw.split(b"\x00")
+        entries: list[tuple[int | None, int | None]] = []
+        index = 0
+        while index < len(tokens):
+            token = tokens[index]
+            index += 1
+            if not token:
+                continue
+            fields = token.decode(
+                "utf-8", errors="surrogateescape"
+            ).split("\t", 2)
+            if len(fields) != 3:
+                continue
+            additions_raw, deletions_raw, path = fields
+            if path == "":
+                index += 2  # Pula origem e destino (já vêm do name-status).
+            additions = None if additions_raw == "-" else int(additions_raw)
+            deletions = None if deletions_raw == "-" else int(deletions_raw)
+            entries.append((additions, deletions))
+        return entries
+
     @staticmethod
     def _parse_refs(refs_raw: str) -> tuple[tuple[str, ...], bool]:
         """Limpa ``HEAD -> main, origin/main, tag: v1`` → (refs, is_head)."""
