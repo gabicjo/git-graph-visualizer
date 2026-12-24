@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .config import AppConfig
+from .theme import BORDER, stylesheet
 
 
 def _readable_text(background: str) -> str:
@@ -30,8 +31,10 @@ class SettingsDialog(QDialog):
 
     def __init__(self, config: AppConfig, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("SettingsDialog")
         self.setWindowTitle("Configurações")
         self.setMinimumWidth(420)
+        self.setStyleSheet(stylesheet(config))
 
         self._app_primary = config.app_primary
         self._graph_primary = config.graph_primary
@@ -97,7 +100,7 @@ class SettingsDialog(QDialog):
         button.setStyleSheet(
             f"background-color: {color};"
             f" color: {_readable_text(color)};"
-            " border: 1px solid #26262C; font-weight: 700;"
+            f" border: 1px solid {BORDER}; font-weight: 700;"
         )
 
     def _pick_color(self, current: str) -> str | None:

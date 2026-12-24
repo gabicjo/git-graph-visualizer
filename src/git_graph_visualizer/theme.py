@@ -113,6 +113,44 @@ QMainWindow, QWidget#Central {{
     background-color: {BG};
 }}
 
+QDialog#SettingsDialog {{
+    background-color: {BG};
+    color: {TEXT};
+}}
+
+QDialog#SettingsDialog QLabel {{
+    background-color: transparent;
+    color: {TEXT};
+}}
+
+QDialog#SettingsDialog QLabel#BranchPopupTitle {{
+    color: {TEXT_MUTED};
+}}
+
+QDialog#SettingsDialog QPushButton {{
+    background-color: {SELECTED};
+    border: 1px solid {BORDER};
+    color: {TEXT};
+}}
+
+QDialog#SettingsDialog QPushButton:hover {{
+    background-color: {CARD_HOVER};
+}}
+
+QDialog#SettingsDialog QPushButton:pressed {{
+    background-color: {BORDER};
+}}
+
+QDialog#SettingsDialog QPushButton#PrimaryButton {{
+    background-color: {accent};
+    border: 1px solid {accent};
+    color: #FFFFFF;
+}}
+
+QDialog#SettingsDialog QPushButton#PrimaryButton:hover {{
+    background-color: {accent_hover};
+}}
+
 QFrame#Card {{
     background-color: {CARD};
     border: 1px solid {BORDER};
@@ -124,13 +162,49 @@ QLabel#RepoName {{
     font-weight: 600;
 }}
 
-QLabel#BranchPill {{
+QPushButton#BranchPill {{
     background-color: {_rgba(accent, 0.18)};
     color: {accent_text};
+    border: none;
     border-radius: 0px;
     padding: 3px 10px;
     font-weight: 600;
     font-size: 12px;
+}}
+
+QPushButton#BranchPill:hover {{
+    background-color: {_rgba(accent, 0.30)};
+}}
+
+QWidget#BranchPopup {{
+    background-color: {CARD};
+    border: 1px solid {BORDER};
+}}
+
+QPushButton#BranchRowName {{
+    background: transparent;
+    border: none;
+    padding: 4px 8px;
+    text-align: left;
+    font-weight: 600;
+}}
+
+QPushButton#BranchRowName:hover {{ background-color: {SELECTED}; }}
+
+QPushButton#BranchRowName:disabled {{
+    color: {accent_text};
+    background-color: transparent;
+}}
+
+QLabel#BranchPopupTitle {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+    font-weight: 700;
+}}
+
+QLabel#BranchPopupHint {{
+    color: {TEXT_FAINT};
+    font-size: 11px;
 }}
 
 QLabel#SectionTitle {{
