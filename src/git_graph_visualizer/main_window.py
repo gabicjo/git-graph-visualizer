@@ -391,7 +391,9 @@ class MainWindow(QMainWindow):
         self._status_clean_label.setVisible(not changes)
         self._status_list.setVisible(bool(changes))
 
-        for change in changes:
+        # Preparados primeiro (ordem estável dentro de cada grupo).
+        ordered_changes = sorted(changes, key=lambda change: not change.is_staged)
+        for change in ordered_changes:
             item = QListWidgetItem(self._status_list)
             item.setSizeHint(QSize(0, 34))
             item.setToolTip(
