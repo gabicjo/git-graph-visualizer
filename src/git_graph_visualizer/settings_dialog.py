@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QColorDialog,
@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .config import AppConfig
-from .theme import BORDER, stylesheet
+from .theme import BORDER, accent_text_color, stylesheet
 
 
 def _readable_text(background: str) -> str:
@@ -43,6 +43,7 @@ class SettingsDialog(QDialog):
         self._recent_repositories = config.recent_repositories
         self._editor = config.editor
         self._secondary_rows: list[dict[str, str]] = []
+        self._color_buttons: list[QPushButton] = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 16)
@@ -98,14 +99,32 @@ class SettingsDialog(QDialog):
         self._paint_color_button(button, color)
         return button
 
-    @staticmethod
-    def _paint_color_button(button: QPushButton, color: str) -> None:
+    def _paint_color_button(
+        self, button: QPushButton, color: str, *, focused: bool = False
+    ) -> None:
         button.setText(color)
+        if focused:
+            border = f"2px solid {accent_text_color(self._app_primary)}"
+        else:
+            border = f"1px solid {BORDER}"
         button.setStyleSheet(
             f"background-color: {color};"
             f" color: {_readable_text(color)};"
-            f" border: 1px solid {BORDER}; font-weight: 700;"
+            f" border: {border}; font-weight: 700;"
         )
+        if button not in self._color_buttons:
+            self._color_buttons.append(button)
+            button.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:
+        # A stylesheet própria do botão prevalece sobre a do diálogo,
+        # então o contorno de foco dos botões de cor é aplicado aqui.
+        if watched in self._color_buttons:
+            if event.type() == QEvent.Type.FocusIn:
+                self._paint_color_button(watched, watched.text(), focused=True)
+            elif event.type() == QEvent.Type.FocusOut:
+                self._paint_color_button(watched, watched.text())
+        return super().eventFilter(watched, event)
 
     def _pick_color(self, current: str) -> str | None:
         color = QColorDialog.getColor(
@@ -119,13 +138,21 @@ class SettingsDialog(QDialog):
         picked = self._pick_color(self._app_primary)
         if picked is not None:
             self._app_primary = picked
-            self._paint_color_button(self._app_primary_button, picked)
+            self._paint_color_button(
+                self._app_primary_button,
+                picked,
+                focused=self._app_primary_button.hasFocus(),
+            )
 
     def _pick_graph_primary(self) -> None:
         picked = self._pick_color(self._graph_primary)
         if picked is not None:
             self._graph_primary = picked
-            self._paint_color_button(self._graph_primary_button, picked)
+            self._paint_color_button(
+                self._graph_primary_button,
+                picked,
+                focused=self._graph_primary_button.hasFocus(),
+            )
 
     def _add_secondary_row(self, color: str | None = None) -> None:
         if color is None:
@@ -148,7 +175,9 @@ class SettingsDialog(QDialog):
             picked = self._pick_color(holder["color"])
             if picked is not None:
                 holder["color"] = picked
-                self._paint_color_button(color_button, picked)
+                self._paint_color_button(
+                    color_button, picked, focused=color_button.hasFocus()
+                )
 
         color_button.clicked.connect(pick)
         row_layout.addWidget(color_button, stretch=1)

@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from .graph import GraphRow, lane_color
-from .theme import CARD, CARD_HOVER, SELECTED, TEXT
+from .theme import ACCENT_TEXT, CARD, CARD_HOVER, SELECTED, TEXT
 
 LANE_SPACING = 18
 _EDGE_PADDING = 7
@@ -39,10 +39,35 @@ def graph_column_width(lane_count: int) -> int:
 
 def _cell_background(option: QStyleOptionViewItem) -> str:
     if option.state & QStyle.StateFlag.State_Selected:
+        # Célula atual com o widget focado: tom distinto do restante da linha.
+        if option.state & QStyle.StateFlag.State_HasFocus:
+            return CARD_HOVER
         return SELECTED
     if option.state & QStyle.StateFlag.State_MouseOver:
         return CARD_HOVER
     return CARD
+
+
+def _draw_focus_rect(
+    painter: QPainter, option: QStyleOptionViewItem, color: str
+) -> None:
+    """Contorno da célula atual quando a tabela está focada."""
+    if not (option.state & QStyle.StateFlag.State_HasFocus):
+        return
+    # Sólido por dentro da célula: drawRect na borda seria clipado/mesclado.
+    rect = option.rect
+    painter.fillRect(
+        QRect(rect.left(), rect.top(), rect.width(), 1), QColor(color)
+    )
+    painter.fillRect(
+        QRect(rect.left(), rect.bottom(), rect.width(), 1), QColor(color)
+    )
+    painter.fillRect(
+        QRect(rect.left(), rect.top(), 1, rect.height()), QColor(color)
+    )
+    painter.fillRect(
+        QRect(rect.right(), rect.top(), 1, rect.height()), QColor(color)
+    )
 
 
 def _readable_on(color: QColor) -> str:
@@ -59,9 +84,13 @@ class GraphDelegate(QStyledItemDelegate):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._rows: tuple[GraphRow, ...] = ()
+        self._focus_color = ACCENT_TEXT
 
     def set_rows(self, rows: tuple[GraphRow, ...]) -> None:
         self._rows = rows
+
+    def set_focus_color(self, color: str) -> None:
+        self._focus_color = color
 
     # ------------------------------------------------------------------
     def paint(
@@ -123,6 +152,7 @@ class GraphDelegate(QStyledItemDelegate):
             self._line(painter, own_x, center_y, own_x, rect.bottom(), own_color)
 
         self._draw_dot(painter, dot, own_color, row.is_head, background)
+        _draw_focus_rect(painter, option, self._focus_color)
         painter.restore()
 
     # ------------------------------------------------------------------
@@ -216,9 +246,13 @@ class CommitMessageDelegate(QStyledItemDelegate):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._rows: tuple[GraphRow, ...] = ()
+        self._focus_color = ACCENT_TEXT
 
     def set_rows(self, rows: tuple[GraphRow, ...]) -> None:
         self._rows = rows
+
+    def set_focus_color(self, color: str) -> None:
+        self._focus_color = color
 
     def paint(
         self,
@@ -296,4 +330,5 @@ class CommitMessageDelegate(QStyledItemDelegate):
                 branch,
             )
 
+        _draw_focus_rect(painter, option, self._focus_color)
         painter.restore()

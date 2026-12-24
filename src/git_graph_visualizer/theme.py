@@ -244,6 +244,27 @@ QPushButton:disabled {{
     background-color: transparent;
 }}
 
+QPushButton:focus {{ border: 1px solid {accent}; }}
+
+QPushButton#PrimaryButton:focus {{
+    border: 1px solid {accent_text};
+    outline: 1px solid {accent_text};
+}}
+
+QPushButton#BranchPill:focus {{ border: 1px solid {accent}; }}
+
+QPushButton#BranchRowName:focus {{
+    background-color: {SELECTED};
+    border: 1px solid {accent};
+}}
+
+QDialog#SettingsDialog QPushButton:focus {{ border: 1px solid {accent}; }}
+
+QDialog#SettingsDialog QPushButton#PrimaryButton:focus {{
+    border: 1px solid {accent_text};
+    outline: 1px solid {accent_text};
+}}
+
 QPushButton#PrimaryButton {{
     background-color: {accent};
     border: 1px solid {accent};
@@ -256,6 +277,23 @@ QListWidget#StatusList, QListWidget#CommitFilesList, QTableWidget#CommitsTable {
     background-color: transparent;
     border: none;
     outline: none;
+}}
+
+QListWidget#StatusList:focus, QListWidget#CommitFilesList:focus,
+QTableWidget#CommitsTable:focus {{
+    border: 1px solid {accent};
+    outline: none;
+}}
+
+QListWidget#StatusList:focus::item:selected,
+QListWidget#CommitFilesList:focus::item:selected,
+QTableWidget#CommitsTable:focus::item:selected {{
+    background-color: {_rgba(accent, 0.35)};
+}}
+
+QWidget#ChangeRow[current="true"] {{
+    outline: 1px solid {accent};
+    outline-offset: -1px;
 }}
 
 QListWidget#StatusList::item, QListWidget#CommitFilesList::item {{
