@@ -134,7 +134,7 @@ class MainWindow(QMainWindow):
         )
 
         self.setWindowTitle("Git Graph Visualizer")
-        self.resize(1000, 820)
+        self.resize(1000, 900)
         self.setMinimumSize(760, 600)
         self.setStyleSheet(stylesheet(self._config))
 
