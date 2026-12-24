@@ -217,11 +217,15 @@ class MainWindow(QMainWindow):
         card.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
-        card.setMaximumHeight(300)
-
         self._status_list = QListWidget(card)
         self._status_list.setObjectName("StatusList")
-        self._status_list.setMaximumHeight(175)
+        # Sem rolagem interna: a altura acompanha o conteúdo (ver _populate_status).
+        self._status_list.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self._status_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         self._status_list.setUniformItemSizes(False)
         self._status_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
@@ -430,6 +434,12 @@ class MainWindow(QMainWindow):
         self._status_count_chip.setText(str(len(changes)))
         self._status_clean_label.setVisible(not changes)
         self._status_list.setVisible(bool(changes))
+        has_separator = any(c.is_staged for c in changes) and any(
+            not c.is_staged for c in changes
+        )
+        self._status_list.setFixedHeight(
+            len(changes) * 34 + (12 if has_separator else 0)
+        )
 
         # Preparados primeiro (ordem estável dentro de cada grupo),
         # separados dos não-preparados por uma linha.
