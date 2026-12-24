@@ -8,7 +8,14 @@ e o ponto — preenchido na cor da lane, vazado quando é o HEAD.
 from __future__ import annotations
 
 from PySide6.QtCore import QModelIndex, QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QStyle,
     QStyledItemDelegate,
@@ -17,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from .graph import GraphRow, lane_color
-from .theme import CARD, CARD_HOVER, SELECTED
+from .theme import CARD, CARD_HOVER, SELECTED, TEXT
 
 LANE_SPACING = 18
 _EDGE_PADDING = 7
@@ -28,6 +35,22 @@ _DOT_RADIUS = 5.0
 def graph_column_width(lane_count: int) -> int:
     """Largura em px da coluna do grafo para ``lane_count`` lanes."""
     return int(2 * _EDGE_PADDING + max(1, lane_count) * LANE_SPACING)
+
+
+def _cell_background(option: QStyleOptionViewItem) -> str:
+    if option.state & QStyle.StateFlag.State_Selected:
+        return SELECTED
+    if option.state & QStyle.StateFlag.State_MouseOver:
+        return CARD_HOVER
+    return CARD
+
+
+def _readable_on(color: QColor) -> str:
+    """Texto legível (preto/branco) sobre o fundo colorido da pill."""
+    luminance = (
+        0.2126 * color.red() + 0.7152 * color.green() + 0.0722 * color.blue()
+    )
+    return "#141414" if luminance > 140 else "#FFFFFF"
 
 
 class GraphDelegate(QStyledItemDelegate):
@@ -105,11 +128,7 @@ class GraphDelegate(QStyledItemDelegate):
     # ------------------------------------------------------------------
     @staticmethod
     def _background(option: QStyleOptionViewItem) -> str:
-        if option.state & QStyle.StateFlag.State_Selected:
-            return SELECTED
-        if option.state & QStyle.StateFlag.State_MouseOver:
-            return CARD_HOVER
-        return CARD
+        return _cell_background(option)
 
     @staticmethod
     def _x(rect: QRect, lane: int) -> float:
@@ -179,3 +198,102 @@ class GraphDelegate(QStyledItemDelegate):
             )
             painter.setBrush(QColor(background))
             painter.drawEllipse(inner)
+
+
+class CommitMessageDelegate(QStyledItemDelegate):
+    """Pinta a mensagem do commit seguida da pill da branch, se houver.
+
+    A pill usa a cor da lane do commit no grafo como fundo (quadrada,
+    como todo o design system) e só aparece em commits de branches
+    não-principais (``GraphRow.branch_label``).
+    """
+
+    _PADDING = 8
+    _GAP = 8
+    _PILL_HEIGHT = 18
+    _PILL_PADDING_X = 6
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._rows: tuple[GraphRow, ...] = ()
+
+    def set_rows(self, rows: tuple[GraphRow, ...]) -> None:
+        self._rows = rows
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionViewItem,
+        index: QModelIndex,
+    ) -> None:
+        if index.row() >= len(self._rows):
+            super().paint(painter, option, index)
+            return
+
+        row = self._rows[index.row()]
+        rect = option.rect
+        text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setClipRect(rect)
+        painter.fillRect(rect, QColor(_cell_background(option)))
+        painter.setFont(option.font)
+        painter.setPen(QColor(TEXT))
+
+        metrics = QFontMetrics(option.font)
+        available = rect.width() - 2 * self._PADDING
+        branch = row.branch_label
+
+        pill_font = QFont(option.font)
+        pill_font.setPointSize(9)
+        pill_font.setBold(True)
+        pill_metrics = QFontMetrics(pill_font)
+        pill_width = 0
+        text_available = available
+        if branch:
+            pill_width = (
+                pill_metrics.horizontalAdvance(branch)
+                + 2 * self._PILL_PADDING_X
+            )
+            text_available = available - pill_width - self._GAP
+
+        elided = metrics.elidedText(
+            text,
+            Qt.TextElideMode.ElideRight,
+            max(0, text_available),
+        )
+        text_width = metrics.horizontalAdvance(elided)
+        text_rect = QRect(
+            rect.left() + self._PADDING,
+            rect.top(),
+            text_width,
+            rect.height(),
+        )
+        painter.drawText(
+            text_rect,
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            elided,
+        )
+
+        if branch and pill_width:
+            pill_color = QColor(lane_color(row.lane))
+            pill_x = text_rect.right() + 1 + self._GAP
+            pill_rect = QRectF(
+                pill_x,
+                rect.center().y() - self._PILL_HEIGHT / 2,
+                pill_width,
+                self._PILL_HEIGHT,
+            )
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(pill_color)
+            painter.drawRect(pill_rect)
+            painter.setFont(pill_font)
+            painter.setPen(QColor(_readable_on(pill_color)))
+            painter.drawText(
+                pill_rect,
+                Qt.AlignmentFlag.AlignCenter,
+                branch,
+            )
+
+        painter.restore()

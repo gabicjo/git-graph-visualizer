@@ -33,7 +33,11 @@ from PySide6.QtWidgets import (
 
 from .git_service import GitError, GitNotFoundError, GitService
 from .graph import layout_graph
-from .graph_delegate import GraphDelegate, graph_column_width
+from .graph_delegate import (
+    CommitMessageDelegate,
+    GraphDelegate,
+    graph_column_width,
+)
 from .models import (
     ChangeKind,
     CommitFileChange,
@@ -250,6 +254,8 @@ class MainWindow(QMainWindow):
         self._commits_table.setWordWrap(False)
         self._commits_table.setMinimumHeight(170)
         self._commits_table.setItemDelegateForColumn(0, self._graph_delegate)
+        self._message_delegate = CommitMessageDelegate(self)
+        self._commits_table.setItemDelegateForColumn(2, self._message_delegate)
         selection_model = self._commits_table.selectionModel()
         if selection_model is not None:
             selection_model.selectionChanged.connect(
@@ -421,8 +427,12 @@ class MainWindow(QMainWindow):
     def _populate_commits(self, commits: tuple[CommitInfo, ...]) -> None:
         self._commits = commits
         self._close_commit_detail()
-        rows = layout_graph(commits)
+        principal = (
+            self._snapshot.info.principal_branch if self._snapshot else None
+        )
+        rows = layout_graph(commits, principal)
         self._graph_delegate.set_rows(rows)
+        self._message_delegate.set_rows(rows)
         max_lanes = max((row.lane_count for row in rows), default=1)
         self._commits_table.setColumnWidth(0, graph_column_width(max_lanes))
         self._commits_count_chip.setText(str(len(commits)))
@@ -447,8 +457,10 @@ class MainWindow(QMainWindow):
 
             message_item = QTableWidgetItem(commit.subject)
             message_tooltip = commit.subject
+            if rows[index].branch_label:
+                message_tooltip += f"\n\nBranch: {rows[index].branch_label}"
             if commit.refs:
-                message_tooltip += f"\n\nRefs: {', '.join(commit.refs)}"
+                message_tooltip += f"\nRefs: {', '.join(commit.refs)}"
             message_item.setToolTip(message_tooltip)
 
             date_item = QTableWidgetItem(
