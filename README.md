@@ -18,6 +18,23 @@ nas referências em `inspo/`:
 
 O botão **Atualizar** (ou `F5`) recarrega status e commits manualmente.
 
+### Teclado
+
+- `Ctrl+O` escolhe a pasta, `Ctrl+,` abre as configurações e
+  `Ctrl+R`/`F5` atualiza (mantendo a linha atual da tabela/listas).
+- Na tabela de commits, setas, `PageUp`/`PageDown` e `Home`/`End`
+  (primeiro/último commit) navegam; `Enter`/`Espaço` abrem o detalhe
+  e `Esc` o fecha mantendo a linha selecionada; `Ctrl+C` copia o hash
+  completo (colunas grafo/hash), o assunto ou a data, conforme a
+  coluna atual.
+- Na lista de arquivos alterados, as setas navegam e `Enter` alterna
+  preparar/despreparar a linha; no detalhe do commit, `Enter` abre o
+  arquivo da linha.
+- `Tab` percorre os controles na ordem visual da tela, com foco
+  visível neles. Nenhum atalho envia commit, faz checkout ou remove
+  branch: a escrita continua só nas ações explícitas de sempre (mais
+  o preparar/despreparar pelo `Enter` da lista).
+
 Nas linhas de arquivo (arquivos alterados e detalhe do commit), o duplo
 clique ou `[ Abrir ]` abre o arquivo no editor configurado — prioridade:
 chave `editor` em `config.json`, depois `$VISUAL`, depois `$EDITOR`, depois
