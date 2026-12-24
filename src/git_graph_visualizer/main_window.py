@@ -11,11 +11,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -25,7 +28,8 @@ from PySide6.QtWidgets import (
 )
 
 from .git_service import GitError, GitService
-from .theme import stylesheet
+from .models import FileChange, RepositorySnapshot
+from .theme import MONO_FONT, stylesheet
 
 
 class MainWindow(QMainWindow):
@@ -35,6 +39,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._service = service or GitService()
         self._current_path: Path | None = None
+        self._snapshot: RepositorySnapshot | None = None
 
         self.setWindowTitle("Git Graph Visualizer")
         self.resize(980, 700)
@@ -128,8 +133,9 @@ class MainWindow(QMainWindow):
         content.setVisible(False)
         return content
 
-    @staticmethod
-    def _make_card(title_text: str, parent: QWidget) -> tuple[QFrame, QVBoxLayout]:
+    def _make_card(
+        self, title_text: str, parent: QWidget
+    ) -> tuple[QFrame, QVBoxLayout, QLabel]:
         card = QFrame(parent)
         card.setObjectName("Card")
         card.setSizePolicy(
@@ -139,22 +145,40 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(10)
 
+        header = QHBoxLayout()
         title = QLabel(title_text, card)
         title.setObjectName("SectionTitle")
-        layout.addWidget(title)
-        return card, layout
+        count_chip = QLabel("0", card)
+        count_chip.setObjectName("CountChip")
+        header.addWidget(title)
+        header.addWidget(count_chip)
+        header.addStretch(1)
+        layout.addLayout(header)
+        return card, layout, count_chip
 
     def _build_status_card(self) -> QFrame:
-        card, layout = self._make_card("Arquivos alterados", self)
-        self._status_placeholder = QLabel(
-            "Working tree em relação ao último commit aparecerá aqui.", card
+        card, layout, self._status_count_chip = self._make_card(
+            "Arquivos alterados", self
         )
-        self._status_placeholder.setObjectName("Muted")
-        layout.addWidget(self._status_placeholder)
+
+        self._status_list = QListWidget(card)
+        self._status_list.setObjectName("StatusList")
+        self._status_list.setMaximumHeight(220)
+        self._status_list.setUniformItemSizes(True)
+        self._status_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        self._status_clean_label = QLabel(
+            "Working tree limpa — nenhum arquivo difere do último commit.",
+            card,
+        )
+        self._status_clean_label.setObjectName("Muted")
+
+        layout.addWidget(self._status_list)
+        layout.addWidget(self._status_clean_label)
         return card
 
     def _build_commits_card(self) -> QFrame:
-        card, layout = self._make_card("Commits", self)
+        card, layout, self._commits_count_chip = self._make_card("Commits", self)
         self._commits_placeholder = QLabel(
             "O histórico de commits aparecerá aqui.", card
         )
@@ -170,18 +194,69 @@ class MainWindow(QMainWindow):
         selected = QFileDialog.getExistingDirectory(
             self, "Selecionar repositório Git", start
         )
-        if not selected:
-            return
-        path = Path(selected)
+        if selected:
+            self._load_repository(Path(selected))
+
+    def _load_repository(self, path: Path) -> None:
         try:
-            info = self._service.resolve_repository(path)
+            snapshot = self._service.load_snapshot(path)
         except GitError as exc:
             QMessageBox.warning(self, "Repositório inválido", str(exc))
             return
 
-        self._current_path = path
-        self._repo_name_label.setText(info.name)
-        self._branch_label.setText(info.branch_label)
+        self._snapshot = snapshot
+        self._current_path = snapshot.info.root
+        self._repo_name_label.setText(snapshot.info.name)
+        self._branch_label.setText(snapshot.info.branch_label)
         self._branch_label.setVisible(True)
         self._empty_state.setVisible(False)
         self._content.setVisible(True)
+        self._populate_status(snapshot.changes)
+
+    # ------------------------------------------------------------------
+    # Card de arquivos alterados
+    # ------------------------------------------------------------------
+    def _populate_status(self, changes: tuple[FileChange, ...]) -> None:
+        self._status_list.clear()
+        self._status_count_chip.setText(str(len(changes)))
+        self._status_clean_label.setVisible(not changes)
+        self._status_list.setVisible(bool(changes))
+
+        for change in changes:
+            item = QListWidgetItem(self._status_list)
+            item.setSizeHint(item.sizeHint())
+            item.setToolTip(
+                f"{change.display_path}\n"
+                f"staged: {change.index_status}  •  "
+                f"working tree: {change.worktree_status}"
+            )
+            self._status_list.addItem(item)
+            self._status_list.setItemWidget(item, self._make_change_row(change))
+
+    def _make_change_row(self, change: FileChange) -> QWidget:
+        row = QWidget(self._status_list)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(6, 3, 6, 3)
+        layout.setSpacing(10)
+
+        kind = change.kind
+        badge = QLabel(kind.value, row)
+        badge.setObjectName("StatusBadge")
+        badge.setProperty("statusKind", kind.value)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setFixedWidth(26)
+        badge.style().unpolish(badge)
+        badge.style().polish(badge)
+
+        path_label = QLabel(change.display_path, row)
+        path_label.setToolTip(change.display_path)
+
+        xy_label = QLabel(change.xy_code, row)
+        xy_label.setObjectName("Faint")
+        xy_label.setFont(QFont(MONO_FONT, 10))
+        xy_label.setToolTip(" staged | working tree")
+
+        layout.addWidget(badge)
+        layout.addWidget(path_label, stretch=1)
+        layout.addWidget(xy_label)
+        return row
