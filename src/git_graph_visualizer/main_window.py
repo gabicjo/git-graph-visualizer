@@ -783,10 +783,12 @@ class MainWindow(QMainWindow):
         """
         self._snapshot_request_id += 1
         request_id = self._snapshot_request_id
-        # Um diff pedido para o snapshot anterior não pode aparecer
-        # no repositório novo; o popup de branches também é do
-        # snapshot anterior.
-        self._detail_request_id += 1
+        # O popup de branches é do snapshot anterior; feche-o já.
+        # Um diff em voo não é invalidado aqui: se este carregamento
+        # falhar, o snapshot (e o painel) antigo continuam valendo e
+        # o diff ainda pode chegar; se tiver sucesso, o apply fecha
+        # o painel (invalidando o pedido) e a checagem de raiz no
+        # desfecho do diff impede misturar repositórios.
         self._close_branch_popup()
         self._set_snapshot_loading(True)
 
