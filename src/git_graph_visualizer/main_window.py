@@ -11,10 +11,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
+    QHeaderView,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -23,13 +24,17 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSizePolicy,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from .git_service import GitError, GitService
-from .models import FileChange, RepositorySnapshot
-from .theme import MONO_FONT, stylesheet
+from .graph import layout_graph
+from .graph_delegate import GraphDelegate, graph_column_width
+from .models import CommitInfo, FileChange, RepositorySnapshot
+from .theme import MONO_FONT, TEXT_MUTED, stylesheet
 
 
 class MainWindow(QMainWindow):
@@ -150,6 +155,9 @@ class MainWindow(QMainWindow):
         title.setObjectName("SectionTitle")
         count_chip = QLabel("0", card)
         count_chip.setObjectName("CountChip")
+        count_chip.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        )
         header.addWidget(title)
         header.addWidget(count_chip)
         header.addStretch(1)
@@ -160,6 +168,10 @@ class MainWindow(QMainWindow):
         card, layout, self._status_count_chip = self._make_card(
             "Arquivos alterados", self
         )
+        card.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
+        card.setMaximumHeight(300)
 
         self._status_list = QListWidget(card)
         self._status_list.setObjectName("StatusList")
@@ -179,11 +191,38 @@ class MainWindow(QMainWindow):
 
     def _build_commits_card(self) -> QFrame:
         card, layout, self._commits_count_chip = self._make_card("Commits", self)
-        self._commits_placeholder = QLabel(
-            "O histórico de commits aparecerá aqui.", card
+
+        self._graph_delegate = GraphDelegate(self)
+        self._commits_table = QTableWidget(card)
+        self._commits_table.setObjectName("CommitsTable")
+        self._commits_table.setColumnCount(4)
+        self._commits_table.setHorizontalHeaderLabels(
+            ["", "Hash", "Mensagem", "Data"]
         )
-        self._commits_placeholder.setObjectName("Muted")
-        layout.addWidget(self._commits_placeholder)
+        header = self._commits_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        header.setStretchLastSection(False)
+        header.setMinimumSectionSize(0)
+        header.setDefaultAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self._commits_table.verticalHeader().setVisible(False)
+        self._commits_table.verticalHeader().setDefaultSectionSize(32)
+        self._commits_table.setShowGrid(False)
+        self._commits_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self._commits_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self._commits_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._commits_table.setWordWrap(False)
+        self._commits_table.setItemDelegateForColumn(0, self._graph_delegate)
+
+        layout.addWidget(self._commits_table, stretch=1)
         return card
 
     # ------------------------------------------------------------------
@@ -212,6 +251,7 @@ class MainWindow(QMainWindow):
         self._empty_state.setVisible(False)
         self._content.setVisible(True)
         self._populate_status(snapshot.changes)
+        self._populate_commits(snapshot.commits)
 
     # ------------------------------------------------------------------
     # Card de arquivos alterados
@@ -260,3 +300,51 @@ class MainWindow(QMainWindow):
         layout.addWidget(path_label, stretch=1)
         layout.addWidget(xy_label)
         return row
+
+    # ------------------------------------------------------------------
+    # Card/tabela de commits (com grafo)
+    # ------------------------------------------------------------------
+    def _populate_commits(self, commits: tuple[CommitInfo, ...]) -> None:
+        rows = layout_graph(commits)
+        self._graph_delegate.set_rows(rows)
+        max_lanes = max((row.lane_count for row in rows), default=1)
+        self._commits_table.setColumnWidth(0, graph_column_width(max_lanes))
+        self._commits_count_chip.setText(str(len(commits)))
+
+        if not commits:
+            self._commits_table.setRowCount(1)
+            item = QTableWidgetItem("Nenhum commit ainda — repositório vazio.")
+            item.setForeground(QColor(TEXT_MUTED))
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self._commits_table.setItem(0, 2, item)
+            return
+
+        self._commits_table.setRowCount(len(commits))
+        for index, commit in enumerate(commits):
+            graph_item = QTableWidgetItem("")
+            graph_item.setToolTip(commit.hash)
+
+            hash_item = QTableWidgetItem(commit.short_hash)
+            hash_item.setFont(QFont(MONO_FONT, 11))
+            hash_item.setForeground(QColor(TEXT_MUTED))
+            hash_item.setToolTip(commit.hash)
+
+            message_item = QTableWidgetItem(commit.subject)
+            message_tooltip = commit.subject
+            if commit.refs:
+                message_tooltip += f"\n\nRefs: {', '.join(commit.refs)}"
+            message_item.setToolTip(message_tooltip)
+
+            date_item = QTableWidgetItem(
+                commit.date.strftime("%d/%m/%Y %H:%M")
+            )
+            date_item.setForeground(QColor(TEXT_MUTED))
+            date_item.setToolTip(commit.date.strftime("%d/%m/%Y %H:%M:%S"))
+
+            self._commits_table.setItem(index, 0, graph_item)
+            self._commits_table.setItem(index, 1, hash_item)
+            self._commits_table.setItem(index, 2, message_item)
+            self._commits_table.setItem(index, 3, date_item)
+
+        self._commits_table.resizeColumnToContents(1)
+        self._commits_table.resizeColumnToContents(3)

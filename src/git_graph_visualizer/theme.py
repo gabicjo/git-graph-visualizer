@@ -164,9 +164,15 @@ QTableWidget#CommitsTable::item {{
 
 QTableWidget#CommitsTable::item:selected {{ background-color: {SELECTED}; }}
 
+QHeaderView {{
+    background-color: transparent;
+    border: none;
+}}
+
 QHeaderView::section {{
     background-color: transparent;
     border: none;
+    border-bottom: 1px solid {BORDER};
     color: {TEXT_FAINT};
     font-size: 11px;
     font-weight: 600;
