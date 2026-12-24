@@ -42,6 +42,7 @@ class AppConfig:
     graph_secondary: tuple[str, ...] = DEFAULT_GRAPH_SECONDARY
     last_repository: str | None = None
     recent_repositories: tuple[str, ...] = ()
+    editor: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -139,6 +140,9 @@ def load_config(path: Path | None = None) -> AppConfig:
     # Chaves novas são opcionais: config antigo (só cores) usa os padrões.
     last_repository = _clean_path(raw.get("last_repository"))
 
+    editor_raw = raw.get("editor")
+    editor = editor_raw.strip() if isinstance(editor_raw, str) else ""
+
     recents_raw = raw.get("recent_repositories")
     recent_repositories = (
         tuple(
@@ -156,6 +160,7 @@ def load_config(path: Path | None = None) -> AppConfig:
         graph_secondary=graph_secondary,
         last_repository=last_repository,
         recent_repositories=recent_repositories,
+        editor=editor,
     )
 
 
@@ -169,6 +174,7 @@ def save_config(config: AppConfig, path: Path | None = None) -> None:
         "graph_secondary": list(config.graph_secondary),
         "last_repository": config.last_repository,
         "recent_repositories": list(config.recent_repositories),
+        "editor": config.editor,
     }
     target.write_text(
         json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
