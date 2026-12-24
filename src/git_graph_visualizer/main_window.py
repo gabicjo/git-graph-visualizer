@@ -431,11 +431,14 @@ class MainWindow(QMainWindow):
 
     def _make_change_row(self, change: FileChange) -> QWidget:
         kind = change.kind
+        # 100% preparado: texto verde e fundo padrão (sem o tint do tipo).
+        fully_prepared = change.is_staged and change.worktree_status == " "
 
         row = QWidget(self._status_list)
         row.setObjectName("ChangeRow")
-        # Fundo verde (adicionado) / vermelho (removido) via QSS em theme.py.
-        row.setProperty("changeKind", kind.value)
+        # Fundo verde (adicionado) / vermelho (removido) via QSS em theme.py;
+        # "P" não tem regra -> fundo padrão do card.
+        row.setProperty("changeKind", "P" if fully_prepared else kind.value)
         layout = QHBoxLayout(row)
         layout.setContentsMargins(6, 3, 6, 3)
         layout.setSpacing(10)
@@ -450,7 +453,11 @@ class MainWindow(QMainWindow):
 
         path_label = QLabel(change.display_path, row)
         path_label.setToolTip(change.display_path)
-        if kind is ChangeKind.MODIFIED:
+        if fully_prepared:
+            path_label.setStyleSheet(
+                f"color: {KIND_TEXT_COLORS[ChangeKind.ADDED]};"
+            )
+        elif kind is ChangeKind.MODIFIED:
             # Alterados: caminho em azul (o símbolo "/" também é azul).
             path_label.setStyleSheet(
                 f"color: {KIND_TEXT_COLORS[ChangeKind.MODIFIED]};"
@@ -465,7 +472,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(path_label, stretch=1)
         layout.addWidget(xy_label)
 
-        unstage_only = change.is_staged and change.worktree_status == " "
+        unstage_only = fully_prepared
         toggle_button = QPushButton(
             "[ Despreparar ]" if unstage_only else "[ Preparar ]", row
         )
