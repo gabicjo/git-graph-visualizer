@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+
+MAX_RECENT_REPOSITORIES = 8
 
 DEFAULT_APP_PRIMARY = "#7D39EB"
 DEFAULT_GRAPH_PRIMARY = "#C6FF33"
@@ -23,13 +25,78 @@ DEFAULT_GRAPH_SECONDARY: tuple[str, ...] = (
 _HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
+def _clean_path(value: object) -> str | None:
+    """Normaliza um caminho vindo do JSON (ou de ``Path``) para string."""
+    if isinstance(value, (str, Path)):
+        text = str(value).strip()
+        return text or None
+    return None
+
+
 @dataclass(frozen=True)
 class AppConfig:
-    """Cores configuráveis do aplicativo e do grafo."""
+    """Cores configuráveis, último repositório aberto e recentes."""
 
     app_primary: str = DEFAULT_APP_PRIMARY
     graph_primary: str = DEFAULT_GRAPH_PRIMARY
     graph_secondary: tuple[str, ...] = DEFAULT_GRAPH_SECONDARY
+    last_repository: str | None = None
+    recent_repositories: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "last_repository", _clean_path(self.last_repository)
+        )
+        raw = self.recent_repositories
+        if raw is None:
+            items: list[object] = []
+        elif isinstance(raw, (str, Path)):
+            items = [raw]
+        else:
+            items = list(raw)
+        cleaned: list[str] = []
+        for item in items:
+            path = _clean_path(item)
+            if path is not None and path not in cleaned:
+                cleaned.append(path)
+        object.__setattr__(
+            self,
+            "recent_repositories",
+            tuple(cleaned[:MAX_RECENT_REPOSITORIES]),
+        )
+
+    def with_repository(self, repository: str | Path) -> AppConfig:
+        """Config com ``repository`` como último aberto e cabeça dos recentes."""
+        cleaned = _clean_path(repository)
+        if cleaned is None:
+            return self
+        recents = [cleaned] + [
+            path for path in self.recent_repositories if path != cleaned
+        ]
+        return replace(
+            self,
+            last_repository=cleaned,
+            recent_repositories=tuple(recents),
+        )
+
+    def without_repository(self, repository: str | Path) -> AppConfig:
+        """Config sem ``repository`` (limpa o último se for ele)."""
+        cleaned = _clean_path(repository)
+        if cleaned is None:
+            return self
+        return replace(
+            self,
+            last_repository=(
+                None
+                if self.last_repository == cleaned
+                else self.last_repository
+            ),
+            recent_repositories=tuple(
+                path
+                for path in self.recent_repositories
+                if path != cleaned
+            ),
+        )
 
 
 def config_path() -> Path:
@@ -69,10 +136,26 @@ def load_config(path: Path | None = None) -> AppConfig:
     else:
         graph_secondary = DEFAULT_GRAPH_SECONDARY
 
+    # Chaves novas são opcionais: config antigo (só cores) usa os padrões.
+    last_repository = _clean_path(raw.get("last_repository"))
+
+    recents_raw = raw.get("recent_repositories")
+    recent_repositories = (
+        tuple(
+            item
+            for item in recents_raw
+            if isinstance(item, (str, Path))
+        )
+        if isinstance(recents_raw, list)
+        else ()
+    )
+
     return AppConfig(
         app_primary=app_primary,
         graph_primary=graph_primary,
         graph_secondary=graph_secondary,
+        last_repository=last_repository,
+        recent_repositories=recent_repositories,
     )
 
 
@@ -84,6 +167,8 @@ def save_config(config: AppConfig, path: Path | None = None) -> None:
         "app_primary": config.app_primary,
         "graph_primary": config.graph_primary,
         "graph_secondary": list(config.graph_secondary),
+        "last_repository": config.last_repository,
+        "recent_repositories": list(config.recent_repositories),
     }
     target.write_text(
         json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
