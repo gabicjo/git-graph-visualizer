@@ -427,6 +427,10 @@ class MainWindow(QMainWindow):
         set_lane_colors(config.graph_primary, config.graph_secondary)
         self.setStyleSheet(stylesheet(config))
         self._commits_table.viewport().update()
+        if self._commit_detail_open:
+            row_index = self._commits_table.currentRow()
+            if 0 <= row_index < len(self._graph_rows):
+                self._set_detail_branch_pill(self._graph_rows[row_index])
         if save:
             try:
                 save_config(config)
