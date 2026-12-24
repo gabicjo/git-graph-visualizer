@@ -1,7 +1,7 @@
 [project]
 name = "git-graph-visualizer"
 version = "0.1.0"
-description = "Add your description here"
+description = "Visualizador de grafo Git em Qt6 (PySide6): status da working tree e histórico com grafo de branches"
 readme = "README.md"
 authors = [
     { name = "gabicjo", email = "gabriebs@proton.me" }

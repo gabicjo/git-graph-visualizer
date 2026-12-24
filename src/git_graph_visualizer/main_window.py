@@ -13,10 +13,11 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QFrame,
-    QHeaderView,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -30,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .git_service import GitError, GitService
+from .git_service import GitError, GitNotFoundError, GitService
 from .graph import layout_graph
 from .graph_delegate import GraphDelegate, graph_column_width
 from .models import CommitInfo, FileChange, RepositorySnapshot
@@ -78,9 +79,10 @@ class MainWindow(QMainWindow):
         self._branch_label.setVisible(False)
 
         self._refresh_button = QPushButton("↻  Atualizar", self)
-        self._refresh_button.setToolTip("Recarrega status e commits")
+        self._refresh_button.setToolTip("Recarrega status e commits (F5)")
+        self._refresh_button.setShortcut("F5")
         self._refresh_button.setEnabled(False)
-        # Ligado no commit de refresh/tratamento de erros.
+        self._refresh_button.clicked.connect(self._refresh_repository)
 
         self._select_button = QPushButton("Selecionar pasta…", self)
         self._select_button.setObjectName("PrimaryButton")
@@ -236,22 +238,36 @@ class MainWindow(QMainWindow):
         if selected:
             self._load_repository(Path(selected))
 
+    def _refresh_repository(self) -> None:
+        if self._current_path is not None:
+            self._load_repository(self._current_path)
+
     def _load_repository(self, path: Path) -> None:
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             snapshot = self._service.load_snapshot(path)
-        except GitError as exc:
-            QMessageBox.warning(self, "Repositório inválido", str(exc))
+        except GitNotFoundError as exc:
+            QMessageBox.critical(self, "Git não encontrado", str(exc))
             return
+        except GitError as exc:
+            QMessageBox.warning(
+                self, "Não foi possível carregar o repositório", str(exc)
+            )
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
 
         self._snapshot = snapshot
         self._current_path = snapshot.info.root
         self._repo_name_label.setText(snapshot.info.name)
         self._branch_label.setText(snapshot.info.branch_label)
         self._branch_label.setVisible(True)
+        self._refresh_button.setEnabled(True)
         self._empty_state.setVisible(False)
         self._content.setVisible(True)
         self._populate_status(snapshot.changes)
         self._populate_commits(snapshot.commits)
+        self._commits_table.scrollToTop()
 
     # ------------------------------------------------------------------
     # Card de arquivos alterados
