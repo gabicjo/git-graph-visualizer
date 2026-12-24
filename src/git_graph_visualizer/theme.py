@@ -253,6 +253,14 @@ QPushButton#PrimaryButton:focus {{
 
 QPushButton#BranchPill:focus {{ border: 1px solid {accent}; }}
 
+QProgressBar#LoadingBar {{
+    background-color: transparent;
+    border: none;
+    outline: none;
+}}
+
+QProgressBar#LoadingBar::chunk {{ background-color: {accent}; }}
+
 QPushButton#BranchRowName:focus {{
     background-color: {SELECTED};
     border: 1px solid {accent};

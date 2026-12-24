@@ -9,9 +9,11 @@ um estado vazio com o botão de seleção de pasta.
 from __future__ import annotations
 
 import itertools
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
-from PySide6.QtCore import QEvent, QItemSelection, QPoint, QSize, Qt
+from PySide6.QtCore import QEvent, QItemSelection, QPoint, QSize, Qt, QThreadPool
 from PySide6.QtGui import QColor, QFont, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -28,6 +30,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -63,6 +66,9 @@ from .theme import (
     accent_text_color,
     stylesheet,
 )
+from .workers import FunctionTask, TaskSignals
+
+_T = TypeVar("_T")
 
 # Símbolo exibido no início de cada arquivo, por tipo de mudança.
 KIND_SYMBOLS: dict[ChangeKind, str] = {
@@ -111,6 +117,13 @@ class MainWindow(QMainWindow):
         self._empty_select_button: QPushButton | None = None
         self._shortcuts: list[QShortcut] = []
         self._restoring_selection = False
+        # Leituras em segundo plano: cada pedido recebe um número e só
+        # o desfecho do pedido mais recente é aplicado (o resto é
+        # descartado quando chega, sem misturar repositórios/commits).
+        self._snapshot_request_id = 0
+        self._snapshot_loading = False
+        self._detail_request_id = 0
+        self._active_task_signals: set[TaskSignals] = set()
 
         self._config = (
             config if config is not None else load_config(self._config_path)
@@ -160,6 +173,19 @@ class MainWindow(QMainWindow):
         self._branch_button.setVisible(False)
         self._branch_button.clicked.connect(self._show_branch_popup)
 
+        # Indicador discreto de carregamento: a janela segue
+        # interativa (sem cursor de espera) enquanto o Git lê em
+        # segundo plano.
+        self._loading_bar = QProgressBar(self)
+        self._loading_bar.setObjectName("LoadingBar")
+        self._loading_bar.setRange(0, 0)
+        self._loading_bar.setFixedSize(110, 8)
+        self._loading_bar.setTextVisible(False)
+        self._loading_bar.setToolTip("Carregando repositório…")
+        self._loading_bar.setAccessibleName("Carregando repositório")
+        self._loading_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._loading_bar.setVisible(False)
+
         self._refresh_button = QPushButton("[ ↻ Atualizar ]", self)
         self._refresh_button.setToolTip(
             "Recarrega status e commits (F5 ou Ctrl+R)"
@@ -184,6 +210,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._repo_name_label)
         layout.addWidget(self._branch_button)
         layout.addStretch(1)
+        layout.addWidget(self._loading_bar)
         layout.addWidget(self._refresh_button)
         layout.addWidget(self._settings_button)
         layout.addWidget(self._select_button)
@@ -583,13 +610,18 @@ class MainWindow(QMainWindow):
         if not last:
             return
         path = Path(last)
-        if not self._load_repository(path, silent=True):
-            self._forget_repository(path)
+        self._load_repository(
+            path,
+            silent=True,
+            on_failure=lambda _exc: self._forget_repository(path),
+        )
 
     def _open_recent_repository(self, path: Path) -> None:
         """Abre um recente; se ele não existir mais, tira-o da lista."""
-        if not self._load_repository(path):
-            self._forget_repository(path)
+        self._load_repository(
+            path,
+            on_failure=lambda _exc: self._forget_repository(path),
+        )
 
     def _refresh_repository_shortcuts(self) -> None:
         """Atualiza atalhos de recentes (estado vazio e menu do botão)."""
@@ -692,33 +724,119 @@ class MainWindow(QMainWindow):
                     str(exc),
                 )
 
-    def _load_repository(self, path: Path, *, silent: bool = False) -> bool:
-        """Carrega ``path``; com ``silent``, falhas não mostram diálogo."""
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            snapshot = self._service.load_snapshot(path)
-        except GitNotFoundError as exc:
-            if not silent:
-                QMessageBox.critical(self, "Git não encontrado", str(exc))
-            return False
-        except GitError as exc:
-            if not silent:
-                QMessageBox.warning(
-                    self,
-                    "Não foi possível carregar o repositório",
-                    str(exc),
-                )
-            return False
-        finally:
-            QApplication.restoreOverrideCursor()
+    def _start_background_task(
+        self,
+        request_id: int,
+        operation: Callable[[], _T],
+        on_success: Callable[[int, _T], None],
+        on_failure: Callable[[int, Exception], None],
+    ) -> None:
+        """Roda ``operation`` no pool global, sem bloquear a interface.
 
+        Os sinais ficam referenciados em ``_active_task_signals`` até o
+        desfecho ser entregue, para não morrerem antes do slot rodar.
+        """
+        task = FunctionTask(request_id, operation)
+        signals = task.signals
+        self._active_task_signals.add(signals)
+
+        def handle_finished(rid: int, result: object) -> None:
+            self._active_task_signals.discard(signals)
+            on_success(rid, result)  # type: ignore[arg-type]
+
+        def handle_failed(rid: int, exc: object) -> None:
+            self._active_task_signals.discard(signals)
+            on_failure(rid, exc)  # type: ignore[arg-type]
+
+        signals.finished.connect(handle_finished)
+        signals.failed.connect(handle_failed)
+        QThreadPool.globalInstance().start(task)
+
+    def _set_snapshot_loading(self, loading: bool) -> None:
+        """Mostra/esconde o indicador e trava o que depende do snapshot.
+
+        ``[ Selecionar pasta… ]``, ``[ Atualizar ]`` (quando já há um
+        repositório) e os recentes seguem ativos de propósito: começar
+        um pedido novo no meio de um carregamento é o caminho normal
+        para trocar de repositório — o desfecho velho é descartado
+        pelo número do pedido.
+        """
+        self._snapshot_loading = loading
+        self._loading_bar.setVisible(loading)
+        self._content.setEnabled(not loading)
+        self._branch_button.setEnabled(not loading)
+        self._refresh_button.setEnabled(self._current_path is not None)
+
+    def _load_repository(
+        self,
+        path: Path,
+        *,
+        silent: bool = False,
+        on_success: Callable[[RepositorySnapshot], None] | None = None,
+        on_failure: Callable[[Exception], None] | None = None,
+    ) -> int:
+        """Carrega ``path`` em segundo plano; retorna o nº do pedido.
+
+        Com ``silent``, falhas não mostram diálogo. Os callbacks só
+        rodam se este pedido ainda for o mais recente quando terminar
+        (e, no sucesso, depois de o snapshot já estar na tela).
+        """
+        self._snapshot_request_id += 1
+        request_id = self._snapshot_request_id
+        # Um diff pedido para o snapshot anterior não pode aparecer
+        # no repositório novo; o popup de branches também é do
+        # snapshot anterior.
+        self._detail_request_id += 1
+        self._close_branch_popup()
+        self._set_snapshot_loading(True)
+
+        def handle_success(rid: int, snapshot: RepositorySnapshot) -> None:
+            if rid != self._snapshot_request_id:
+                return
+            self._set_snapshot_loading(False)
+            self._apply_snapshot(snapshot)
+            if on_success is not None:
+                on_success(snapshot)
+
+        def handle_failure(rid: int, exc: Exception) -> None:
+            if rid != self._snapshot_request_id:
+                return
+            self._set_snapshot_loading(False)
+            if not silent:
+                if isinstance(exc, GitNotFoundError):
+                    QMessageBox.critical(
+                        self, "Git não encontrado", str(exc)
+                    )
+                elif isinstance(exc, GitError):
+                    QMessageBox.warning(
+                        self,
+                        "Não foi possível carregar o repositório",
+                        str(exc),
+                    )
+                else:
+                    QMessageBox.critical(
+                        self,
+                        "Não foi possível carregar o repositório",
+                        str(exc),
+                    )
+            if on_failure is not None:
+                on_failure(exc)
+
+        self._start_background_task(
+            request_id,
+            lambda: self._service.load_snapshot(path),
+            handle_success,
+            handle_failure,
+        )
+        return request_id
+
+    def _apply_snapshot(self, snapshot: RepositorySnapshot) -> None:
+        """Mostra ``snapshot`` na tela (thread da interface)."""
         self._snapshot = snapshot
         self._disarm_commit_confirmation()
         self._current_path = snapshot.info.root
         self._repo_name_label.setText(snapshot.info.name)
-        self._branch_button.setText(
-            f"{snapshot.info.branch_label} ▾"
-        )
+        self._branch_button.setText(f"{snapshot.info.branch_label} ▾")
         self._branch_button.setVisible(True)
         if snapshot.info.branch:
             self._branch_button.setToolTip(
@@ -737,7 +855,6 @@ class MainWindow(QMainWindow):
         if not restored:
             self._commits_table.scrollToTop()
         self._record_repository(snapshot.info.root)
-        return True
 
     # ------------------------------------------------------------------
     # Card de arquivos alterados
@@ -959,7 +1076,7 @@ class MainWindow(QMainWindow):
 
     def _toggle_file_prepared(self, change: FileChange) -> None:
         """Prepara (ou desprepara, se já estiver só staged) um arquivo."""
-        if self._snapshot is None:
+        if self._snapshot is None or self._snapshot_loading:
             return
         root = self._snapshot.info.root
         unstage_only = change.is_staged and change.worktree_status == " "
@@ -1018,7 +1135,9 @@ class MainWindow(QMainWindow):
         changes = self._snapshot.changes
         staged = self._staged_changes()
         desc = self._current_branch_description()
-        self._send_button.setEnabled(bool(changes))
+        self._send_button.setEnabled(
+            bool(changes) and not self._snapshot_loading
+        )
         if not changes:
             self._show_commit_hint(
                 f"Nenhuma alteração para enviar (branch: {desc})."
@@ -1052,7 +1171,7 @@ class MainWindow(QMainWindow):
 
     def _request_send_commit(self) -> None:
         """Primeiro passo arma; o segundo (Enter/clique) executa."""
-        if self._snapshot is None:
+        if self._snapshot is None or self._snapshot_loading:
             return
 
         message = self._commit_message_edit.text().strip()
@@ -1128,10 +1247,12 @@ class MainWindow(QMainWindow):
             return
 
         self._commit_message_edit.clear()
-        self._load_repository(root)
-        self._show_commit_hint(
-            f"Commit {new_hash[:7]} criado: {message}",
-            KIND_TEXT_COLORS[ChangeKind.ADDED],
+        self._load_repository(
+            root,
+            on_success=lambda _snapshot: self._show_commit_hint(
+                f"Commit {new_hash[:7]} criado: {message}",
+                KIND_TEXT_COLORS[ChangeKind.ADDED],
+            ),
         )
 
     # ------------------------------------------------------------------
@@ -1176,7 +1297,7 @@ class MainWindow(QMainWindow):
             self._close_branch_popup()
             return
         self._close_branch_popup()
-        if self._snapshot is None:
+        if self._snapshot is None or self._snapshot_loading:
             return
 
         snapshot = self._snapshot
@@ -1433,12 +1554,17 @@ class MainWindow(QMainWindow):
         finally:
             QApplication.restoreOverrideCursor()
 
-        # Recarrega antes do diálogo para refletir o estado real.
-        self._load_repository(root)
-        if error is not None:
-            QMessageBox.critical(
-                self, "Não foi possível trocar de branch", str(error)
-            )
+        # Recarrega antes do diálogo para refletir o estado real: o
+        # erro do checkout só aparece quando o reload termina.
+        def show_checkout_error(_result: object) -> None:
+            if error is not None:
+                QMessageBox.critical(
+                    self, "Não foi possível trocar de branch", str(error)
+                )
+
+        self._load_repository(
+            root, on_success=show_checkout_error, on_failure=show_checkout_error
+        )
 
     def _create_branch_flow(self) -> None:
         """Pede o nome, cria a branch e já a seleciona."""
@@ -1468,10 +1594,12 @@ class MainWindow(QMainWindow):
         finally:
             QApplication.restoreOverrideCursor()
 
-        self._load_repository(root)
-        self._show_commit_hint(
-            f"Branch '{created}' criada e selecionada.",
-            KIND_TEXT_COLORS[ChangeKind.ADDED],
+        self._load_repository(
+            root,
+            on_success=lambda _snapshot: self._show_commit_hint(
+                f"Branch '{created}' criada e selecionada.",
+                KIND_TEXT_COLORS[ChangeKind.ADDED],
+            ),
         )
 
     def _rename_branch(self, old: str) -> None:
@@ -1573,30 +1701,35 @@ class MainWindow(QMainWindow):
         finally:
             QApplication.restoreOverrideCursor()
 
-        self._load_repository(root)
-        if error is not None:
-            QMessageBox.critical(
-                self,
-                "Merge não concluído",
-                f"{error}\n\n"
-                "Se houve conflitos, eles ficaram marcados nos "
-                "arquivos: resolva-os e envie o commit pela caixa "
-                "de mensagem.",
-            )
-            return
+        def show_merge_outcome(_result: object) -> None:
+            """Mostra o desfecho do merge depois do reload terminar."""
+            if error is not None:
+                QMessageBox.critical(
+                    self,
+                    "Merge não concluído",
+                    f"{error}\n\n"
+                    "Se houve conflitos, eles ficaram marcados nos "
+                    "arquivos: resolva-os e envie o commit pela caixa "
+                    "de mensagem.",
+                )
+                return
 
-        if new_head == head_before:
-            self._show_commit_hint(
-                f"'{source}' já estava incorporada em '{target}' "
-                "— nada para mesclar.",
-                TEXT_MUTED,
-            )
-        else:
-            self._show_commit_hint(
-                f"Merge de '{source}' em '{target}' concluído "
-                f"({new_head[:7]}).",
-                KIND_TEXT_COLORS[ChangeKind.ADDED],
-            )
+            if new_head == head_before:
+                self._show_commit_hint(
+                    f"'{source}' já estava incorporada em '{target}' "
+                    "— nada para mesclar.",
+                    TEXT_MUTED,
+                )
+            else:
+                self._show_commit_hint(
+                    f"Merge de '{source}' em '{target}' concluído "
+                    f"({new_head[:7]}).",
+                    KIND_TEXT_COLORS[ChangeKind.ADDED],
+                )
+
+        self._load_repository(
+            root, on_success=show_merge_outcome, on_failure=show_merge_outcome
+        )
 
     # ------------------------------------------------------------------
     # Card/tabela de commits (com grafo)
