@@ -3,12 +3,22 @@
 
 from pathlib import Path
 
+import PySide6
+import shiboken6
+
 ROOT = Path(SPECPATH).parent
+
+# As bibliotecas do Qt/PySide6 não são resolvidas automaticamente nesta
+# versão do PySide6, então entram explicitamente em _internal/.
+qt_libs = sorted((Path(PySide6.__file__).parent / "Qt" / "lib").glob("*.so*"))
+pyside_libs = sorted(Path(PySide6.__file__).parent.glob("*.so*"))
+shiboken_libs = sorted(Path(shiboken6.__file__).parent.glob("*.so*"))
+qt_binaries = [(str(p), ".") for p in qt_libs + pyside_libs + shiboken_libs]
 
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],
     pathex=[str(ROOT / "src")],
-    binaries=[],
+    binaries=qt_binaries,
     datas=[],
     hiddenimports=[],
     hookspath=[],

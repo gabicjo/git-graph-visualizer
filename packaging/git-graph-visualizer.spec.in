@@ -16,10 +16,6 @@ Aplicativo desktop em Qt6 (PySide6) para visualizar repositórios Git locais:
 status da working tree e histórico com grafo de branches, além de preparar
 arquivos, criar commits, trocar, criar, renomear e mesclar branches.
 
-%prep
-
-%build
-
 %install
 rm -rf %{buildroot}
 mkdir -p %{buildroot}
