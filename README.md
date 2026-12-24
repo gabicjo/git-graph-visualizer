@@ -10,6 +10,10 @@ design system dark inspirado nas referências em `inspo/`:
   (exibido como `antigo → novo`), `?` não rastreado, incluindo staged;
 - **Commits** — tabela com o grafo de branches/merges desenhado em lanes
   coloridas, hash curto, mensagem e data (limite de 100 commits, `--all`).
+  Clicar num commit abre, dentro do próprio card, o diff dele contra o
+  primeiro pai: arquivos adicionados/removidos/editados agrupados, com
+  linhas adicionadas (verde) e removidas (vermelho) ao lado de cada arquivo
+  e os totais do commit.
 
 O botão **Atualizar** (ou `F5`) recarrega status e commits manualmente.
 

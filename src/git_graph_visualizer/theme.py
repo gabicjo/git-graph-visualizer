@@ -152,18 +152,52 @@ QPushButton#PrimaryButton {{
 
 QPushButton#PrimaryButton:hover {{ background-color: {ACCENT_HOVER}; }}
 
-QListWidget#StatusList, QTableWidget#CommitsTable {{
+QListWidget#StatusList, QListWidget#CommitFilesList, QTableWidget#CommitsTable {{
     background-color: transparent;
     border: none;
     outline: none;
 }}
 
-QListWidget#StatusList::item {{
+QListWidget#StatusList::item, QListWidget#CommitFilesList::item {{
     border-radius: 0px;
     padding: 2px 6px;
 }}
 
-QListWidget#StatusList::item:selected {{ background-color: {SELECTED}; }}
+QListWidget#StatusList::item:selected,
+QListWidget#CommitFilesList::item:selected {{
+    background-color: {SELECTED};
+}}
+
+QFrame#CommitDetail {{
+    border-top: 1px solid {BORDER};
+    background-color: transparent;
+}}
+
+QLabel#DetailSubject {{
+    font-weight: 700;
+    font-size: 13px;
+}}
+
+QLabel#DetailMeta {{
+    color: {TEXT_FAINT};
+    font-size: 11px;
+}}
+
+QLabel#CommitGroupHeader {{
+    color: {TEXT_MUTED};
+    font-weight: 700;
+    font-size: 11px;
+}}
+
+QLabel#TotalAdded {{
+    color: {KIND_TEXT_COLORS[ChangeKind.ADDED]};
+    font-weight: 700;
+}}
+
+QLabel#TotalRemoved {{
+    color: {KIND_TEXT_COLORS[ChangeKind.DELETED]};
+    font-weight: 700;
+}}
 
 QLabel#StatusBadge {{
     border-radius: 0px;

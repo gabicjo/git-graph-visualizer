@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QItemSelection, QSize, Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QApplication,
@@ -34,8 +34,20 @@ from PySide6.QtWidgets import (
 from .git_service import GitError, GitNotFoundError, GitService
 from .graph import layout_graph
 from .graph_delegate import GraphDelegate, graph_column_width
-from .models import ChangeKind, CommitInfo, FileChange, RepositorySnapshot
-from .theme import KIND_TEXT_COLORS, MONO_FONT, TEXT_MUTED, stylesheet
+from .models import (
+    ChangeKind,
+    CommitFileChange,
+    CommitInfo,
+    FileChange,
+    RepositorySnapshot,
+)
+from .theme import (
+    KIND_TEXT_COLORS,
+    MONO_FONT,
+    TEXT_FAINT,
+    TEXT_MUTED,
+    stylesheet,
+)
 
 # Símbolo exibido no início de cada arquivo, por tipo de mudança.
 KIND_SYMBOLS: dict[ChangeKind, str] = {
@@ -57,10 +69,11 @@ class MainWindow(QMainWindow):
         self._service = service or GitService()
         self._current_path: Path | None = None
         self._snapshot: RepositorySnapshot | None = None
+        self._commits: tuple[CommitInfo, ...] = ()
 
         self.setWindowTitle("Git Graph Visualizer")
-        self.resize(980, 700)
-        self.setMinimumSize(760, 560)
+        self.resize(1000, 820)
+        self.setMinimumSize(760, 600)
         self.setStyleSheet(stylesheet())
 
         central = QWidget(self)
@@ -233,10 +246,64 @@ class MainWindow(QMainWindow):
         )
         self._commits_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._commits_table.setWordWrap(False)
+        self._commits_table.setMinimumHeight(170)
         self._commits_table.setItemDelegateForColumn(0, self._graph_delegate)
+        selection_model = self._commits_table.selectionModel()
+        if selection_model is not None:
+            selection_model.selectionChanged.connect(
+                self._on_commit_selection_changed
+            )
 
         layout.addWidget(self._commits_table, stretch=1)
+        layout.addWidget(self._build_commit_detail(card))
         return card
+
+    def _build_commit_detail(self, parent: QWidget) -> QFrame:
+        """Painel inferior do card de commits, com o diff do commit clicado."""
+        panel = QFrame(parent)
+        panel.setObjectName("CommitDetail")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 10, 0, 0)
+        layout.setSpacing(8)
+
+        header = QHBoxLayout()
+        header_texts = QVBoxLayout()
+        header_texts.setSpacing(1)
+        self._detail_subject_label = QLabel("", panel)
+        self._detail_subject_label.setObjectName("DetailSubject")
+        self._detail_meta_label = QLabel("", panel)
+        self._detail_meta_label.setObjectName("DetailMeta")
+        header_texts.addWidget(self._detail_subject_label)
+        header_texts.addWidget(self._detail_meta_label)
+
+        self._detail_total_added_label = QLabel("+0", panel)
+        self._detail_total_added_label.setObjectName("TotalAdded")
+        self._detail_total_removed_label = QLabel("-0", panel)
+        self._detail_total_removed_label.setObjectName("TotalRemoved")
+        self._detail_files_chip = QLabel("", panel)
+        self._detail_files_chip.setObjectName("CountChip")
+        self._detail_files_chip.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        )
+
+        header.addLayout(header_texts, stretch=1)
+        header.addWidget(self._detail_total_added_label)
+        header.addWidget(self._detail_total_removed_label)
+        header.addWidget(self._detail_files_chip)
+        layout.addLayout(header)
+
+        self._commit_files_list = QListWidget(panel)
+        self._commit_files_list.setObjectName("CommitFilesList")
+        self._commit_files_list.setMaximumHeight(200)
+        self._commit_files_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        self._detail_empty_label = QLabel("", panel)
+        self._detail_empty_label.setObjectName("Muted")
+        self._detail_empty_label.setWordWrap(True)
+
+        layout.addWidget(self._commit_files_list)
+        layout.addWidget(self._detail_empty_label)
+        return panel
 
     # ------------------------------------------------------------------
     # Ações
@@ -341,6 +408,8 @@ class MainWindow(QMainWindow):
     # Card/tabela de commits (com grafo)
     # ------------------------------------------------------------------
     def _populate_commits(self, commits: tuple[CommitInfo, ...]) -> None:
+        self._commits = commits
+        self._show_commit_placeholder()
         rows = layout_graph(commits)
         self._graph_delegate.set_rows(rows)
         max_lanes = max((row.lane_count for row in rows), default=1)
@@ -384,3 +453,183 @@ class MainWindow(QMainWindow):
 
         self._commits_table.resizeColumnToContents(1)
         self._commits_table.resizeColumnToContents(3)
+
+    # ------------------------------------------------------------------
+    # Painel de detalhe do commit selecionado
+    # ------------------------------------------------------------------
+    def _on_commit_selection_changed(
+        self, _selected: QItemSelection, _deselected: QItemSelection
+    ) -> None:
+        row = self._commits_table.currentRow()
+        if 0 <= row < len(self._commits):
+            self._populate_commit_detail(self._commits[row])
+        else:
+            self._show_commit_placeholder()
+
+    def _show_commit_placeholder(self) -> None:
+        self._detail_subject_label.setText("Nenhum commit selecionado")
+        self._detail_subject_label.setToolTip("")
+        self._detail_meta_label.setText(
+            "Clique em um commit para ver os arquivos adicionados, "
+            "removidos e editados, com as linhas +/− de cada um."
+        )
+        self._detail_total_added_label.setVisible(False)
+        self._detail_total_removed_label.setVisible(False)
+        self._detail_files_chip.setVisible(False)
+        self._commit_files_list.clear()
+        self._commit_files_list.setVisible(False)
+        self._detail_empty_label.setVisible(False)
+
+    def _populate_commit_detail(self, commit: CommitInfo) -> None:
+        if self._snapshot is None:
+            self._show_commit_placeholder()
+            return
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            changes = self._service.list_commit_changes(
+                self._snapshot.info.root, commit
+            )
+        except GitError as exc:
+            self._detail_subject_label.setText("Diff indisponível")
+            self._detail_meta_label.setText(
+                f"Não foi possível carregar os arquivos de "
+                f"{commit.short_hash}: {exc}"
+            )
+            self._detail_total_added_label.setVisible(False)
+            self._detail_total_removed_label.setVisible(False)
+            self._detail_files_chip.setVisible(False)
+            self._commit_files_list.setVisible(False)
+            self._detail_empty_label.setVisible(False)
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        total_added = sum(c.additions or 0 for c in changes)
+        total_removed = sum(c.deletions or 0 for c in changes)
+
+        self._detail_subject_label.setText(commit.subject)
+        self._detail_subject_label.setToolTip(commit.subject)
+        self._detail_meta_label.setText(
+            f"{commit.hash} · {commit.date:%d/%m/%Y %H:%M:%S}"
+        )
+        self._detail_total_added_label.setText(f"+{total_added}")
+        self._detail_total_removed_label.setText(f"-{total_removed}")
+        self._detail_total_added_label.setVisible(True)
+        self._detail_total_removed_label.setVisible(True)
+        self._detail_files_chip.setText(
+            f"{len(changes)} arquivo" + ("s" if len(changes) != 1 else "")
+        )
+        self._detail_files_chip.setVisible(True)
+
+        self._commit_files_list.clear()
+        has_changes = bool(changes)
+        self._commit_files_list.setVisible(has_changes)
+        self._detail_empty_label.setVisible(not has_changes)
+        if not has_changes:
+            self._detail_empty_label.setText(
+                "Este commit não altera arquivos (diff vazio)."
+            )
+            return
+
+        groups: list[tuple[str, tuple[ChangeKind, ...]]] = [
+            ("Adicionados", (ChangeKind.ADDED, ChangeKind.COPIED)),
+            ("Removidos", (ChangeKind.DELETED,)),
+            (
+                "Editados",
+                (
+                    ChangeKind.MODIFIED,
+                    ChangeKind.RENAMED,
+                    ChangeKind.UNKNOWN,
+                ),
+            ),
+        ]
+        for title, kinds in groups:
+            group_changes = [c for c in changes if c.kind in kinds]
+            if not group_changes:
+                continue
+            self._add_commit_group_header(title, len(group_changes))
+            for change in group_changes:
+                self._add_commit_change_row(change)
+
+    def _add_commit_group_header(self, title: str, count: int) -> None:
+        item = QListWidgetItem(self._commit_files_list)
+        item.setSizeHint(QSize(0, 28))
+        item.setFlags(Qt.ItemFlag.NoItemFlags)
+        self._commit_files_list.addItem(item)
+
+        label = QLabel(f"{title} ({count})", self._commit_files_list)
+        label.setObjectName("CommitGroupHeader")
+        self._commit_files_list.setItemWidget(item, label)
+
+    def _add_commit_change_row(self, change: CommitFileChange) -> None:
+        item = QListWidgetItem(self._commit_files_list)
+        item.setSizeHint(QSize(0, 30))
+        lines_tooltip = (
+            "binário"
+            if change.is_binary
+            else f"+{change.additions} / -{change.deletions} linhas"
+        )
+        item.setToolTip(f"{change.display_path}\n{lines_tooltip}")
+        self._commit_files_list.addItem(item)
+        self._commit_files_list.setItemWidget(
+            item, self._make_commit_change_row(change)
+        )
+
+    def _make_commit_change_row(self, change: CommitFileChange) -> QWidget:
+        kind = change.kind
+
+        row = QWidget(self._commit_files_list)
+        row.setObjectName("ChangeRow")
+        row.setProperty("changeKind", kind.value)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(6, 3, 6, 3)
+        layout.setSpacing(10)
+
+        badge = QLabel(KIND_SYMBOLS[kind], row)
+        badge.setObjectName("StatusBadge")
+        badge.setProperty("statusKind", kind.value)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setFixedWidth(26)
+        badge.style().unpolish(badge)
+        badge.style().polish(badge)
+
+        path_label = QLabel(change.display_path, row)
+        path_label.setToolTip(change.display_path)
+        if kind is ChangeKind.MODIFIED:
+            path_label.setStyleSheet(
+                f"color: {KIND_TEXT_COLORS[ChangeKind.MODIFIED]};"
+            )
+
+        layout.addWidget(badge)
+        layout.addWidget(path_label, stretch=1)
+
+        if change.is_binary:
+            binary_label = QLabel("binário", row)
+            binary_label.setObjectName("Faint")
+            layout.addWidget(binary_label)
+        else:
+            layout.addWidget(self._make_lines_label(change.additions, "+"))
+            layout.addWidget(self._make_lines_label(change.deletions, "-"))
+        return row
+
+    def _make_lines_label(self, count: int | None, sign: str) -> QLabel:
+        value = count or 0
+        label = QLabel(f"{sign}{value}", self)
+        label.setFont(QFont(MONO_FONT, 10, QFont.Weight.Bold))
+        label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        label.setFixedWidth(56)
+        if sign == "+":
+            color = (
+                KIND_TEXT_COLORS[ChangeKind.ADDED]
+                if value > 0
+                else TEXT_FAINT
+            )
+        else:
+            color = (
+                KIND_TEXT_COLORS[ChangeKind.DELETED]
+                if value > 0
+                else TEXT_FAINT
+            )
+        label.setStyleSheet(f"color: {color};")
+        return label
