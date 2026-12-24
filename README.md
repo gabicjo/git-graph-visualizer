@@ -18,6 +18,13 @@ nas referências em `inspo/`:
 
 O botão **Atualizar** (ou `F5`) recarrega status e commits manualmente.
 
+Nas linhas de arquivo (arquivos alterados e detalhe do commit), o duplo
+clique ou `[ Abrir ]` abre o arquivo no editor configurado — prioridade:
+chave `editor` em `config.json`, depois `$VISUAL`, depois `$EDITOR`, depois
+`xdg-open`. `[ Pasta ]` abre a pasta que contém o arquivo no gerenciador de
+arquivos; arquivos removidos abrem a pasta que os continha. Abrir nunca
+altera o repositório; falhas aparecem como aviso na interface.
+
 O último repositório aberto é lembrado em
 `~/.config/git-graph-visualizer/config.json` (`last_repository`, junto das
 cores): ao reabrir o app, ele é carregado automaticamente — se a pasta não
