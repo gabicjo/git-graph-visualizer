@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from .git_service import GitError, GitNotFoundError, GitService
-from .graph import layout_graph
+from .graph import GraphRow, lane_color, layout_graph
 from .graph_delegate import (
     CommitMessageDelegate,
     GraphDelegate,
@@ -65,6 +65,15 @@ KIND_SYMBOLS: dict[ChangeKind, str] = {
 }
 
 
+def _readable_text_color(background: str) -> str:
+    """Texto legível (preto/branco) sobre um fundo colorido qualquer."""
+    color = QColor(background)
+    luminance = (
+        0.2126 * color.red() + 0.7152 * color.green() + 0.0722 * color.blue()
+    )
+    return "#141414" if luminance > 140 else "#FFFFFF"
+
+
 class MainWindow(QMainWindow):
     """Janela principal do visualizador."""
 
@@ -74,6 +83,7 @@ class MainWindow(QMainWindow):
         self._current_path: Path | None = None
         self._snapshot: RepositorySnapshot | None = None
         self._commits: tuple[CommitInfo, ...] = ()
+        self._graph_rows: tuple[GraphRow, ...] = ()
         self._commit_detail_open = False
         self._closing_commit_detail = False
 
@@ -280,9 +290,17 @@ class MainWindow(QMainWindow):
         header_texts.setSpacing(1)
         self._detail_subject_label = QLabel("", panel)
         self._detail_subject_label.setObjectName("DetailSubject")
+        self._detail_branch_label = QLabel("", panel)
+        self._detail_branch_label.setObjectName("DetailBranchPill")
+        self._detail_branch_label.setVisible(False)
+        subject_row = QHBoxLayout()
+        subject_row.setSpacing(8)
+        subject_row.addWidget(self._detail_subject_label)
+        subject_row.addWidget(self._detail_branch_label)
+        subject_row.addStretch(1)
         self._detail_meta_label = QLabel("", panel)
         self._detail_meta_label.setObjectName("DetailMeta")
-        header_texts.addWidget(self._detail_subject_label)
+        header_texts.addLayout(subject_row)
         header_texts.addWidget(self._detail_meta_label)
 
         self._detail_total_added_label = QLabel("+0", panel)
@@ -431,6 +449,7 @@ class MainWindow(QMainWindow):
             self._snapshot.info.principal_branch if self._snapshot else None
         )
         rows = layout_graph(commits, principal)
+        self._graph_rows = rows
         self._graph_delegate.set_rows(rows)
         self._message_delegate.set_rows(rows)
         max_lanes = max((row.lane_count for row in rows), default=1)
@@ -492,9 +511,14 @@ class MainWindow(QMainWindow):
     ) -> None:
         if self._closing_commit_detail:
             return
-        row = self._commits_table.currentRow()
-        if 0 <= row < len(self._commits):
-            self._populate_commit_detail(self._commits[row])
+        row_index = self._commits_table.currentRow()
+        if 0 <= row_index < len(self._commits):
+            graph_row = (
+                self._graph_rows[row_index]
+                if row_index < len(self._graph_rows)
+                else None
+            )
+            self._populate_commit_detail(self._commits[row_index], graph_row)
         elif self._commit_detail_open:
             self._close_commit_detail()
 
@@ -513,6 +537,8 @@ class MainWindow(QMainWindow):
             self._commit_files_list.clear()
             self._detail_subject_label.clear()
             self._detail_subject_label.setToolTip("")
+            self._detail_branch_label.clear()
+            self._detail_branch_label.setVisible(False)
             self._detail_meta_label.clear()
             self._detail_total_added_label.setVisible(False)
             self._detail_total_removed_label.setVisible(False)
@@ -524,7 +550,24 @@ class MainWindow(QMainWindow):
         finally:
             self._closing_commit_detail = False
 
-    def _populate_commit_detail(self, commit: CommitInfo) -> None:
+    def _set_detail_branch_pill(self, graph_row: GraphRow | None) -> None:
+        """Pill da branch ao lado do assunto, com a cor da lane do grafo."""
+        if graph_row is None or not graph_row.branch_label:
+            self._detail_branch_label.clear()
+            self._detail_branch_label.setVisible(False)
+            return
+        background = lane_color(graph_row.lane)
+        self._detail_branch_label.setText(graph_row.branch_label)
+        self._detail_branch_label.setStyleSheet(
+            f"background-color: {background};"
+            f" color: {_readable_text_color(background)};"
+            " font-weight: 700; font-size: 11px; padding: 2px 6px;"
+        )
+        self._detail_branch_label.setVisible(True)
+
+    def _populate_commit_detail(
+        self, commit: CommitInfo, graph_row: GraphRow | None = None
+    ) -> None:
         if self._snapshot is None:
             self._close_commit_detail()
             return
@@ -536,6 +579,7 @@ class MainWindow(QMainWindow):
                 self._snapshot.info.root, commit
             )
         except GitError as exc:
+            self._detail_branch_label.setVisible(False)
             self._detail_subject_label.setText("Diff indisponível")
             self._detail_meta_label.setText(
                 f"Não foi possível carregar os arquivos de "
@@ -555,6 +599,7 @@ class MainWindow(QMainWindow):
 
         self._detail_subject_label.setText(commit.subject)
         self._detail_subject_label.setToolTip(commit.subject)
+        self._set_detail_branch_pill(graph_row)
         self._detail_meta_label.setText(
             f"{commit.hash} · {commit.date:%d/%m/%Y %H:%M:%S}"
         )
