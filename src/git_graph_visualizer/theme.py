@@ -56,12 +56,22 @@ def _badge_rules() -> str:
     """Regras QSS dos badges de status, uma por ChangeKind."""
     lines = []
     for kind, color in KIND_TEXT_COLORS.items():
+        # Adicionados/removidos têm presença maior (combinam com o fundo da linha).
+        alpha = 0.28 if kind in (ChangeKind.ADDED, ChangeKind.DELETED) else 0.16
         lines.append(
             f'QLabel#StatusBadge[statusKind="{kind.value}"] {{'
-            f" background-color: {_rgba(color, 0.15)};"
+            f" background-color: {_rgba(color, alpha)};"
             f" color: {color}; }}"
         )
     return "\n".join(lines)
+
+
+def _row_rules() -> str:
+    """Fundo das linhas de adicionados (verde) e removidos (vermelho)."""
+    return (
+        f'QWidget#ChangeRow[changeKind="A"] {{ background-color: {_rgba(KIND_TEXT_COLORS[ChangeKind.ADDED], 0.20)}; }}\n'
+        f'QWidget#ChangeRow[changeKind="D"] {{ background-color: {_rgba(KIND_TEXT_COLORS[ChangeKind.DELETED], 0.20)}; }}'
+    )
 
 
 def stylesheet() -> str:
@@ -163,6 +173,8 @@ QLabel#StatusBadge {{
 }}
 
 {_badge_rules()}
+
+{_row_rules()}
 
 QTableWidget#CommitsTable::item {{
     border: none;

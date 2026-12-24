@@ -34,8 +34,19 @@ from PySide6.QtWidgets import (
 from .git_service import GitError, GitNotFoundError, GitService
 from .graph import layout_graph
 from .graph_delegate import GraphDelegate, graph_column_width
-from .models import CommitInfo, FileChange, RepositorySnapshot
-from .theme import MONO_FONT, TEXT_MUTED, stylesheet
+from .models import ChangeKind, CommitInfo, FileChange, RepositorySnapshot
+from .theme import KIND_TEXT_COLORS, MONO_FONT, TEXT_MUTED, stylesheet
+
+# Símbolo exibido no início de cada arquivo, por tipo de mudança.
+KIND_SYMBOLS: dict[ChangeKind, str] = {
+    ChangeKind.ADDED: "+",
+    ChangeKind.DELETED: "-",
+    ChangeKind.MODIFIED: "/",
+    ChangeKind.RENAMED: "R",
+    ChangeKind.COPIED: "C",
+    ChangeKind.UNTRACKED: "?",
+    ChangeKind.UNKNOWN: "!",
+}
 
 
 class MainWindow(QMainWindow):
@@ -290,13 +301,17 @@ class MainWindow(QMainWindow):
             self._status_list.setItemWidget(item, self._make_change_row(change))
 
     def _make_change_row(self, change: FileChange) -> QWidget:
+        kind = change.kind
+
         row = QWidget(self._status_list)
+        row.setObjectName("ChangeRow")
+        # Fundo verde (adicionado) / vermelho (removido) via QSS em theme.py.
+        row.setProperty("changeKind", kind.value)
         layout = QHBoxLayout(row)
         layout.setContentsMargins(6, 3, 6, 3)
         layout.setSpacing(10)
 
-        kind = change.kind
-        badge = QLabel(kind.value, row)
+        badge = QLabel(KIND_SYMBOLS[kind], row)
         badge.setObjectName("StatusBadge")
         badge.setProperty("statusKind", kind.value)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -306,6 +321,11 @@ class MainWindow(QMainWindow):
 
         path_label = QLabel(change.display_path, row)
         path_label.setToolTip(change.display_path)
+        if kind is ChangeKind.MODIFIED:
+            # Alterados: caminho em azul (o símbolo "/" também é azul).
+            path_label.setStyleSheet(
+                f"color: {KIND_TEXT_COLORS[ChangeKind.MODIFIED]};"
+            )
 
         xy_label = QLabel(change.xy_code, row)
         xy_label.setObjectName("Faint")
