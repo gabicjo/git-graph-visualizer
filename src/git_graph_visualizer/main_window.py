@@ -2049,6 +2049,9 @@ class MainWindow(QMainWindow):
         """
         if self._closing_commit_detail:
             return
+        # Fechar invalida um diff ainda em voo: o resultado tardio
+        # não pode reabrir nem repovoar o painel.
+        self._detail_request_id += 1
         self._closing_commit_detail = True
         try:
             self._set_commit_detail_open(False)
@@ -2089,32 +2092,87 @@ class MainWindow(QMainWindow):
     def _populate_commit_detail(
         self, commit: CommitInfo, graph_row: GraphRow | None = None
     ) -> None:
+        """Abre o painel já e busca o diff em segundo plano.
+
+        O cabeçalho (que não depende do Git) aparece na hora com
+        ``Carregando diff…`` no lugar da lista; quando a leitura
+        termina, o painel é preenchido — a menos que o usuário já
+        tenha selecionado outro commit, fechado o painel ou trocado
+        de repositório (o número do pedido descarta o desfecho velho).
+        """
         if self._snapshot is None:
             self._close_commit_detail()
             return
+        root = self._snapshot.info.root
+        self._detail_request_id += 1
+        request_id = self._detail_request_id
         self._set_commit_detail_open(True)
 
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            changes = self._service.list_commit_changes(
-                self._snapshot.info.root, commit
-            )
-        except GitError as exc:
-            self._detail_branch_label.setVisible(False)
-            self._detail_subject_label.setText("Diff indisponível")
-            self._detail_meta_label.setText(
-                f"Não foi possível carregar os arquivos de "
-                f"{commit.short_hash}: {exc}"
-            )
-            self._detail_total_added_label.setVisible(False)
-            self._detail_total_removed_label.setVisible(False)
-            self._detail_files_chip.setVisible(False)
-            self._commit_files_list.setVisible(False)
-            self._detail_empty_label.setVisible(False)
-            return
-        finally:
-            QApplication.restoreOverrideCursor()
+        self._detail_subject_label.setText(commit.subject)
+        self._detail_subject_label.setToolTip(commit.subject)
+        self._set_detail_branch_pill(graph_row)
+        self._detail_meta_label.setText(
+            f"{commit.hash} · {commit.date:%d/%m/%Y %H:%M:%S}"
+        )
+        self._detail_total_added_label.setVisible(False)
+        self._detail_total_removed_label.setVisible(False)
+        self._detail_files_chip.setVisible(False)
+        self._commit_files_list.clear()
+        self._commit_files_list.setVisible(False)
+        self._detail_empty_label.setText(
+            f"Carregando diff de {commit.short_hash}…"
+        )
+        self._detail_empty_label.setVisible(True)
 
+        def still_current() -> bool:
+            return (
+                request_id == self._detail_request_id
+                and self._snapshot is not None
+                and self._snapshot.info.root == root
+            )
+
+        def handle_success(
+            _rid: int, changes: tuple[CommitFileChange, ...]
+        ) -> None:
+            if still_current():
+                self._fill_commit_detail(commit, graph_row, changes)
+
+        def handle_failure(_rid: int, exc: Exception) -> None:
+            if still_current():
+                self._show_commit_detail_error(commit, exc)
+
+        self._start_background_task(
+            request_id,
+            lambda: self._service.list_commit_changes(root, commit),
+            handle_success,
+            handle_failure,
+        )
+
+    def _show_commit_detail_error(
+        self, commit: CommitInfo, exc: Exception
+    ) -> None:
+        """Erro de leitura do diff dentro do próprio painel."""
+        self._detail_branch_label.setVisible(False)
+        self._detail_subject_label.setText("Diff indisponível")
+        self._detail_subject_label.setToolTip("")
+        self._detail_meta_label.setText(
+            f"Não foi possível carregar os arquivos de "
+            f"{commit.short_hash}: {exc}"
+        )
+        self._detail_total_added_label.setVisible(False)
+        self._detail_total_removed_label.setVisible(False)
+        self._detail_files_chip.setVisible(False)
+        self._commit_files_list.clear()
+        self._commit_files_list.setVisible(False)
+        self._detail_empty_label.setVisible(False)
+
+    def _fill_commit_detail(
+        self,
+        commit: CommitInfo,
+        graph_row: GraphRow | None,
+        changes: tuple[CommitFileChange, ...],
+    ) -> None:
+        """Preenche o painel com o diff já lido (thread da interface)."""
         total_added = sum(c.additions or 0 for c in changes)
         total_removed = sum(c.deletions or 0 for c in changes)
 
