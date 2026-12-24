@@ -393,7 +393,7 @@ class MainWindow(QMainWindow):
 
         for change in changes:
             item = QListWidgetItem(self._status_list)
-            item.setSizeHint(item.sizeHint())
+            item.setSizeHint(QSize(0, 34))
             item.setToolTip(
                 f"{change.display_path}\n"
                 f"staged: {change.index_status}  •  "
@@ -437,7 +437,46 @@ class MainWindow(QMainWindow):
         layout.addWidget(badge)
         layout.addWidget(path_label, stretch=1)
         layout.addWidget(xy_label)
+
+        unstage_only = change.is_staged and change.worktree_status == " "
+        toggle_button = QPushButton(
+            "[ Despreparar ]" if unstage_only else "[ Preparar ]", row
+        )
+        toggle_button.setStyleSheet("padding: 2px 8px;")
+        toggle_button.setToolTip(
+            "Desprepara este arquivo (git restore --staged)"
+            if unstage_only
+            else "Prepara este arquivo (git add)"
+        )
+        toggle_button.clicked.connect(
+            lambda _checked=False, ch=change: self._toggle_file_prepared(ch)
+        )
+        layout.addWidget(toggle_button)
         return row
+
+    def _toggle_file_prepared(self, change: FileChange) -> None:
+        """Prepara (ou desprepara, se já estiver só staged) um arquivo."""
+        if self._snapshot is None:
+            return
+        root = self._snapshot.info.root
+        unstage_only = change.is_staged and change.worktree_status == " "
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            if unstage_only:
+                self._service.unstage_changes(root, (change,))
+            else:
+                self._service.stage_changes(root, (change,))
+        except GitError as exc:
+            action = "despreparar" if unstage_only else "preparar"
+            QMessageBox.critical(
+                self, f"Não foi possível {action} o arquivo", str(exc)
+            )
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self._load_repository(root)
 
     # ------------------------------------------------------------------
     # Card/tabela de commits (com grafo)
