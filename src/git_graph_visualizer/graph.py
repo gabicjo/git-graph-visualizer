@@ -12,6 +12,11 @@ do `git log`:
 * se o commit era aguardado por várias lanes (branch point), as
   outras lanes convergem para o ponto dele — curva de entrada.
 
+Cada lane carrega o nome da branch à qual seus commits pertencem:
+definido pela ref na ponta da branch (ou no pai de um merge) e
+propagado lane abaixo até o branch point. A branch principal
+rotula suas lanes como ``None`` (sem etiqueta na UI).
+
 O resultado (`GraphRow`) é tudo que o delegate de pintura precisa:
 quais lanes estão ativas acima/abaixo da linha e quais curvas
 entram/saem do ponto do commit.
@@ -55,6 +60,8 @@ class GraphRow:
         active_before: Lanes ativas no topo da linha, por índice.
         active_after: Lanes ativas na base da linha, por índice.
         is_head: True se o commit é o HEAD (ponto vazado).
+        branch_label: Nome da branch dona do commit, ou ``None`` para
+            commits da branch principal/desconhecidos.
     """
 
     hash: str
@@ -64,6 +71,7 @@ class GraphRow:
     active_before: tuple[bool, ...]
     active_after: tuple[bool, ...]
     is_head: bool = False
+    branch_label: str | None = None
 
     @property
     def lane_count(self) -> int:
@@ -75,9 +83,15 @@ class GraphRow:
         return count
 
 
-def layout_graph(commits: Sequence[CommitInfo]) -> tuple[GraphRow, ...]:
+def layout_graph(
+    commits: Sequence[CommitInfo],
+    principal_branch: str | None = None,
+) -> tuple[GraphRow, ...]:
     """Calcula as lanes para commits já ordenados (topo-order)."""
+    principal = principal_branch or _infer_principal(commits)
+    by_hash = {commit.hash: commit for commit in commits}
     lanes: list[str | None] = []
+    lane_labels: list[str | None] = []
     rows: list[GraphRow] = []
 
     for commit in commits:
@@ -86,21 +100,43 @@ def layout_graph(commits: Sequence[CommitInfo]) -> tuple[GraphRow, ...]:
         matches = [
             index for index, expected in enumerate(lanes) if expected == commit.hash
         ]
+        converging_labels: list[str | None] = [
+            lane_labels[index] if index < len(lane_labels) else None
+            for index in matches
+        ]
         if matches:
             lane = matches[0]
             incoming = tuple(matches[1:])
             for other in incoming:
                 lanes[other] = None
+                if other < len(lane_labels):
+                    lane_labels[other] = None
         else:
             incoming = ()
             lane = _first_free(lanes, excluded=set())
             if lane is None:
                 lane = len(lanes)
                 lanes.append(None)
+                lane_labels.append(None)
 
         while len(lanes) <= lane:
             lanes.append(None)
+        while len(lane_labels) <= lane:
+            lane_labels.append(None)
         lanes[lane] = commit.hash
+
+        # Rótulo da branch: ref do próprio commit tem precedência;
+        # senão, o rótulo que a lane já carregava. Num branch point
+        # convergindo de uma lane principal (None), o commit é dela.
+        if commit.branches:
+            lane_label = _branch_label_for(commit, principal)
+        elif matches:
+            lane_label = converging_labels[0]
+            if incoming and any(label is None for label in converging_labels):
+                lane_label = None
+        else:
+            lane_label = None
+        lane_labels[lane] = lane_label
 
         outgoing: list[int] = []
         if commit.parents:
@@ -108,19 +144,33 @@ def layout_graph(commits: Sequence[CommitInfo]) -> tuple[GraphRow, ...]:
             for parent in commit.parents[1:]:
                 target = _lane_awaiting(lanes, parent)
                 if target is None:
+                    # Lane nova para o pai extra: rótulo vem da ref dele.
+                    parent_commit = by_hash.get(parent)
+                    parent_label = (
+                        _branch_label_for(parent_commit, principal)
+                        if parent_commit is not None
+                        else None
+                    )
                     target = _first_free(lanes, excluded={lane, *incoming})
                     if target is None:
                         lanes.append(parent)
+                        lane_labels.append(parent_label)
                         target = len(lanes) - 1
                     else:
                         lanes[target] = parent
+                        while len(lane_labels) <= target:
+                            lane_labels.append(None)
+                        lane_labels[target] = parent_label
                 if target != lane and target not in outgoing:
                     outgoing.append(target)
         else:
             lanes[lane] = None
+            lane_labels[lane] = None
 
         while lanes and lanes[-1] is None:
             lanes.pop()
+            if lane_labels:
+                lane_labels.pop()
 
         rows.append(
             GraphRow(
@@ -131,10 +181,30 @@ def layout_graph(commits: Sequence[CommitInfo]) -> tuple[GraphRow, ...]:
                 active_before=active_before,
                 active_after=tuple(expected is not None for expected in lanes),
                 is_head=commit.is_head,
+                branch_label=lane_label,
             )
         )
 
     return tuple(rows)
+
+
+def _infer_principal(commits: Sequence[CommitInfo]) -> str | None:
+    """Infere a branch principal pelas refs presentes nos commits."""
+    all_branches = {branch for commit in commits for branch in commit.branches}
+    for candidate in ("main", "master", "trunk"):
+        if candidate in all_branches:
+            return candidate
+    return None
+
+
+def _branch_label_for(commit: CommitInfo, principal: str | None) -> str | None:
+    """Nome exibível da branch de um commit (``None`` se for a principal)."""
+    if principal is not None and principal in commit.branches:
+        return None
+    for branch in commit.branches:
+        if branch != principal:
+            return branch
+    return None
 
 
 def _first_free(lanes: list[str | None], *, excluded: set[int]) -> int | None:

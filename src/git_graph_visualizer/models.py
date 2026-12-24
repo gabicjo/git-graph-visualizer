@@ -79,6 +79,7 @@ class CommitInfo:
         timestamp: Data do commit (segundos desde a época Unix).
         refs: Nomes de refs limpos (branches, tags, remotos) que apontam
             para o commit, sem os prefixos ``HEAD ->``/``tag:``.
+        branches: Nomes das branches locais que apontam para o commit.
         is_head: True se este commit é o HEAD atual.
     """
 
@@ -88,6 +89,7 @@ class CommitInfo:
     timestamp: int
     refs: tuple[str, ...] = ()
     is_head: bool = False
+    branches: tuple[str, ...] = ()
 
     @property
     def short_hash(self) -> str:
@@ -140,6 +142,7 @@ class RepositoryInfo:
     branch: str | None
     head_hash: str | None
     is_detached: bool
+    principal_branch: str | None = None
 
     @property
     def branch_label(self) -> str:

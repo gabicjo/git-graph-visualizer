@@ -85,13 +85,15 @@ class GitService:
         )
         head_hash = self._run_optional(root, ["rev-parse", "HEAD"])
         is_detached = branch is None and head_hash is not None
+        current_branch = branch.strip() if branch else None
 
         return RepositoryInfo(
             root=root,
             name=root.name or str(root),
-            branch=branch.strip() if branch else None,
+            branch=current_branch,
             head_hash=head_hash.strip() if head_hash else None,
             is_detached=is_detached,
+            principal_branch=self._principal_branch(root, current_branch),
         )
 
     def list_changes(self, root: Path) -> tuple[FileChange, ...]:
@@ -149,6 +151,7 @@ class GitService:
             root,
             ["log", "--all", "--topo-order", f"--max-count={limit}", f"--format={fmt}"],
         )
+        local_branches = self._local_branch_names(root)
         commits: list[CommitInfo] = []
         for record in raw.split(_RECORD_SEP):
             record = record.strip("\n")
@@ -158,7 +161,7 @@ class GitService:
             if len(fields) != 5:
                 continue
             commit_hash, parents, timestamp, subject, refs_raw = fields
-            refs, is_head = self._parse_refs(refs_raw)
+            refs, is_head, branches = self._parse_refs(refs_raw, local_branches)
             commits.append(
                 CommitInfo(
                     hash=commit_hash,
@@ -167,6 +170,7 @@ class GitService:
                     timestamp=int(timestamp),
                     refs=refs,
                     is_head=is_head,
+                    branches=branches,
                 )
             )
         return tuple(commits)
@@ -285,10 +289,41 @@ class GitService:
             entries.append((additions, deletions))
         return entries
 
+    def _local_branch_names(self, root: Path) -> set[str]:
+        raw = self._run_optional(
+            root, ["branch", "--format=%(refname:short)"]
+        )
+        if raw is None:
+            return set()
+        return {line.strip() for line in raw.splitlines() if line.strip()}
+
+    def _principal_branch(
+        self, root: Path, current_branch: str | None
+    ) -> str | None:
+        """Branch principal: ``origin/HEAD``, senão main/master, senão a atual."""
+        origin_head = self._run_optional(
+            root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]
+        )
+        if origin_head and "/" in origin_head.strip():
+            return origin_head.strip().split("/", 1)[1]
+        local_branches = self._local_branch_names(root)
+        if "main" in local_branches:
+            return "main"
+        if "master" in local_branches:
+            return "master"
+        return current_branch
+
     @staticmethod
-    def _parse_refs(refs_raw: str) -> tuple[tuple[str, ...], bool]:
-        """Limpa ``HEAD -> main, origin/main, tag: v1`` → (refs, is_head)."""
+    def _parse_refs(
+        refs_raw: str, local_branches: set[str]
+    ) -> tuple[tuple[str, ...], bool, tuple[str, ...]]:
+        """Limpa ``HEAD -> main, origin/main, tag: v1``.
+
+        Retorna (refs, is_head, branches_locais); branches locais são
+        os tokens presentes no conjunto de branches locais do repo.
+        """
         refs: list[str] = []
+        branches: list[str] = []
         is_head = False
         for token in refs_raw.split(","):
             token = token.strip()
@@ -298,12 +333,19 @@ class GitService:
                 is_head = True
             elif token.startswith("HEAD -> "):
                 is_head = True
-                refs.append(token.removeprefix("HEAD -> "))
+                name = token.removeprefix("HEAD -> ")
+                refs.append(name)
+                if name in local_branches:
+                    branches.append(name)
+            elif token.startswith("origin/HEAD -> "):
+                refs.append(token.removeprefix("origin/HEAD -> "))
             elif token.startswith("tag: "):
                 refs.append(token.removeprefix("tag: "))
             else:
                 refs.append(token)
-        return tuple(refs), is_head
+                if token in local_branches:
+                    branches.append(token)
+        return tuple(refs), is_head, tuple(branches)
 
     def _run_bytes(self, cwd: Path, args: list[str]) -> bytes:
         try:
