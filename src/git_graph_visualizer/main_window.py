@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QItemSelection, QSize, Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, QKeyEvent
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -70,6 +70,8 @@ class MainWindow(QMainWindow):
         self._current_path: Path | None = None
         self._snapshot: RepositorySnapshot | None = None
         self._commits: tuple[CommitInfo, ...] = ()
+        self._commit_detail_open = False
+        self._closing_commit_detail = False
 
         self.setWindowTitle("Git Graph Visualizer")
         self.resize(1000, 820)
@@ -262,6 +264,7 @@ class MainWindow(QMainWindow):
         """Painel inferior do card de commits, com o diff do commit clicado."""
         panel = QFrame(parent)
         panel.setObjectName("CommitDetail")
+        self._commit_detail_panel = panel
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 10, 0, 0)
         layout.setSpacing(8)
@@ -285,11 +288,18 @@ class MainWindow(QMainWindow):
         self._detail_files_chip.setSizePolicy(
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
+        self._detail_close_button = QPushButton("[ Fechar ]", panel)
+        self._detail_close_button.setToolTip(
+            "Fecha o detalhe do commit (Esc)"
+        )
+        self._detail_close_button.setVisible(False)
+        self._detail_close_button.clicked.connect(self._close_commit_detail)
 
         header.addLayout(header_texts, stretch=1)
         header.addWidget(self._detail_total_added_label)
         header.addWidget(self._detail_total_removed_label)
         header.addWidget(self._detail_files_chip)
+        header.addWidget(self._detail_close_button)
         layout.addLayout(header)
 
         self._commit_files_list = QListWidget(panel)
@@ -303,6 +313,7 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(self._commit_files_list)
         layout.addWidget(self._detail_empty_label)
+        panel.setVisible(False)
         return panel
 
     # ------------------------------------------------------------------
@@ -409,7 +420,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _populate_commits(self, commits: tuple[CommitInfo, ...]) -> None:
         self._commits = commits
-        self._show_commit_placeholder()
+        self._close_commit_detail()
         rows = layout_graph(commits)
         self._graph_delegate.set_rows(rows)
         max_lanes = max((row.lane_count for row in rows), default=1)
@@ -457,33 +468,55 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Painel de detalhe do commit selecionado
     # ------------------------------------------------------------------
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Escape and self._commit_detail_open:
+            self._close_commit_detail()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def _on_commit_selection_changed(
         self, _selected: QItemSelection, _deselected: QItemSelection
     ) -> None:
+        if self._closing_commit_detail:
+            return
         row = self._commits_table.currentRow()
         if 0 <= row < len(self._commits):
             self._populate_commit_detail(self._commits[row])
-        else:
-            self._show_commit_placeholder()
+        elif self._commit_detail_open:
+            self._close_commit_detail()
 
-    def _show_commit_placeholder(self) -> None:
-        self._detail_subject_label.setText("Nenhum commit selecionado")
-        self._detail_subject_label.setToolTip("")
-        self._detail_meta_label.setText(
-            "Clique em um commit para ver os arquivos adicionados, "
-            "removidos e editados, com as linhas +/− de cada um."
-        )
-        self._detail_total_added_label.setVisible(False)
-        self._detail_total_removed_label.setVisible(False)
-        self._detail_files_chip.setVisible(False)
-        self._commit_files_list.clear()
-        self._commit_files_list.setVisible(False)
-        self._detail_empty_label.setVisible(False)
+    def _set_commit_detail_open(self, is_open: bool) -> None:
+        self._commit_detail_open = is_open
+        self._commit_detail_panel.setVisible(is_open)
+        self._detail_close_button.setVisible(is_open)
+
+    def _close_commit_detail(self) -> None:
+        """Recolhe o painel do commit e desseleciona a linha da tabela."""
+        if self._closing_commit_detail:
+            return
+        self._closing_commit_detail = True
+        try:
+            self._set_commit_detail_open(False)
+            self._commit_files_list.clear()
+            self._detail_subject_label.clear()
+            self._detail_subject_label.setToolTip("")
+            self._detail_meta_label.clear()
+            self._detail_total_added_label.setVisible(False)
+            self._detail_total_removed_label.setVisible(False)
+            self._detail_files_chip.setVisible(False)
+            self._detail_empty_label.setVisible(False)
+            if self._commits_table.currentRow() != -1:
+                self._commits_table.clearSelection()
+                self._commits_table.setCurrentCell(-1, -1)
+        finally:
+            self._closing_commit_detail = False
 
     def _populate_commit_detail(self, commit: CommitInfo) -> None:
         if self._snapshot is None:
-            self._show_commit_placeholder()
+            self._close_commit_detail()
             return
+        self._set_commit_detail_open(True)
 
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
