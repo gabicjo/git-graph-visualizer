@@ -25,19 +25,19 @@ from dataclasses import dataclass
 from .models import CommitInfo
 
 # Paleta das lanes, inspirada no grafo das imagens de referência:
-# azul (principal), laranja, vermelho e roxo ciclando.
+# lima (principal), laranja, vermelho e roxo ciclando.
 LANE_COLORS: tuple[str, ...] = (
-    "#4C8DFF",  # principal
+    "#C6FF33",  # principal
     "#E8944A",  # laranja
     "#E25C5C",  # vermelho
     "#A06BE8",  # roxo
-    "#4CC38A",  # verde
+    "#4C8DFF",  # azul
     "#E5C04B",  # amarelo
 )
 
 
 def lane_color(lane: int) -> str:
-    """Cor hexadecimal da lane (principal sempre azul)."""
+    """Cor hexadecimal da lane (principal sempre lima #C6FF33)."""
     return LANE_COLORS[lane % len(LANE_COLORS)]
 
 

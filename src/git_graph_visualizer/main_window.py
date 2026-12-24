@@ -78,13 +78,13 @@ class MainWindow(QMainWindow):
         self._branch_label.setObjectName("BranchPill")
         self._branch_label.setVisible(False)
 
-        self._refresh_button = QPushButton("↻  Atualizar", self)
+        self._refresh_button = QPushButton("[ ↻ Atualizar ]", self)
         self._refresh_button.setToolTip("Recarrega status e commits (F5)")
         self._refresh_button.setShortcut("F5")
         self._refresh_button.setEnabled(False)
         self._refresh_button.clicked.connect(self._refresh_repository)
 
-        self._select_button = QPushButton("Selecionar pasta…", self)
+        self._select_button = QPushButton("[ Selecionar pasta… ]", self)
         self._select_button.setObjectName("PrimaryButton")
         self._select_button.clicked.connect(self._select_repository)
 
@@ -118,7 +118,7 @@ class MainWindow(QMainWindow):
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         subtitle.setWordWrap(True)
 
-        button = QPushButton("Selecionar repositório…", card)
+        button = QPushButton("[ Selecionar repositório… ]", card)
         button.setObjectName("PrimaryButton")
         button.clicked.connect(self._select_repository)
 

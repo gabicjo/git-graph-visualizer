@@ -1,8 +1,9 @@
 """Design system dark do aplicativo (tokens + QSS).
 
-Extraído das imagens de referência em ``inspo/``: fundo quase-preto,
-cards arredondados com borda sutil, chips/badges translúcidos,
-texto secundário acinzentado e acentos coloridos contidos.
+Extraído das imagens de referência em ``inspo/`` e ajustado: fundo
+quase-preto, cards de cantos quadrados com borda sutil, fonte
+JetBrains Nerd Mono em toda a interface e roxo ``#7D39EB`` como cor
+de destaque da interface.
 """
 
 from __future__ import annotations
@@ -20,10 +21,16 @@ BORDER = "#26262C"
 TEXT = "#EDEDEF"
 TEXT_MUTED = "#9B9BA4"
 TEXT_FAINT = "#6E6E78"
-ACCENT = "#4C8DFF"
-ACCENT_HOVER = "#6AA3FF"
+ACCENT = "#7D39EB"
+ACCENT_HOVER = "#8F56F0"
+# Texto sobre o fundo translúcido do acento (roxo puro é escuro demais).
+ACCENT_TEXT = "#C2A3F5"
 
-MONO_FONT = "monospace"
+MONO_FONT = "JetBrainsMono Nerd Font Mono"
+FONT_FAMILY = (
+    '"JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font",'
+    ' "JetBrainsMono NF", monospace'
+)
 
 # Cor de texto por tipo de mudança (badges do card de arquivos).
 KIND_TEXT_COLORS: dict[ChangeKind, str] = {
@@ -61,7 +68,7 @@ def stylesheet() -> str:
     """Retorna a folha de estilo completa do aplicativo."""
     return f"""
 * {{
-    font-family: "Inter", "Segoe UI", "Noto Sans", sans-serif;
+    font-family: {FONT_FAMILY};
     font-size: 13px;
     color: {TEXT};
 }}
@@ -73,7 +80,7 @@ QMainWindow, QWidget#Central {{
 QFrame#Card {{
     background-color: {CARD};
     border: 1px solid {BORDER};
-    border-radius: 12px;
+    border-radius: 0px;
 }}
 
 QLabel#RepoName {{
@@ -82,9 +89,9 @@ QLabel#RepoName {{
 }}
 
 QLabel#BranchPill {{
-    background-color: {_rgba(ACCENT, 0.16)};
-    color: {ACCENT};
-    border-radius: 8px;
+    background-color: {_rgba(ACCENT, 0.18)};
+    color: {ACCENT_TEXT};
+    border-radius: 0px;
     padding: 3px 10px;
     font-weight: 600;
     font-size: 12px;
@@ -98,7 +105,7 @@ QLabel#SectionTitle {{
 QLabel#CountChip {{
     background-color: {SELECTED};
     color: {TEXT_MUTED};
-    border-radius: 7px;
+    border-radius: 0px;
     padding: 2px 8px;
     font-size: 11px;
     font-weight: 600;
@@ -115,7 +122,7 @@ QLabel#EmptyTitle {{
 QPushButton {{
     background-color: {SELECTED};
     border: 1px solid {BORDER};
-    border-radius: 9px;
+    border-radius: 0px;
     padding: 7px 14px;
     font-weight: 600;
 }}
@@ -142,14 +149,14 @@ QListWidget#StatusList, QTableWidget#CommitsTable {{
 }}
 
 QListWidget#StatusList::item {{
-    border-radius: 8px;
+    border-radius: 0px;
     padding: 2px 6px;
 }}
 
 QListWidget#StatusList::item:selected {{ background-color: {SELECTED}; }}
 
 QLabel#StatusBadge {{
-    border-radius: 6px;
+    border-radius: 0px;
     padding: 2px 0px;
     font-weight: 700;
     font-size: 11px;
@@ -187,7 +194,7 @@ QScrollBar:vertical {{
 
 QScrollBar::handle:vertical {{
     background: {BORDER};
-    border-radius: 5px;
+    border-radius: 0px;
     min-height: 24px;
 }}
 
