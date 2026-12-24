@@ -41,8 +41,14 @@ LANE_COLORS: tuple[str, ...] = (
 )
 
 
+def set_lane_colors(primary: str, secondary: Sequence[str]) -> None:
+    """Define a paleta das lanes: cor principal + cores secundárias."""
+    global LANE_COLORS
+    LANE_COLORS = (primary, *secondary)
+
+
 def lane_color(lane: int) -> str:
-    """Cor hexadecimal da lane (principal sempre lima #C6FF33)."""
+    """Cor hexadecimal da lane (principal na cor principal do grafo)."""
     return LANE_COLORS[lane % len(LANE_COLORS)]
 
 

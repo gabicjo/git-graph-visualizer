@@ -14,6 +14,7 @@ from PySide6.QtCore import QItemSelection, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QKeyEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -32,8 +33,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .config import AppConfig, load_config, save_config
 from .git_service import GitError, GitNotFoundError, GitService
-from .graph import GraphRow, lane_color, layout_graph
+from .graph import GraphRow, lane_color, layout_graph, set_lane_colors
 from .graph_delegate import (
     CommitMessageDelegate,
     GraphDelegate,
@@ -46,13 +48,14 @@ from .models import (
     FileChange,
     RepositorySnapshot,
 )
+from .settings_dialog import SettingsDialog
 from .theme import (
-    ACCENT_TEXT,
     BORDER,
     KIND_TEXT_COLORS,
     MONO_FONT,
     TEXT_FAINT,
     TEXT_MUTED,
+    accent_text_color,
     stylesheet,
 )
 
@@ -91,10 +94,16 @@ class MainWindow(QMainWindow):
         self._closing_commit_detail = False
         self._commit_armed = False
 
+        self._config = load_config()
+        self._accent_text = accent_text_color(self._config.app_primary)
+        set_lane_colors(
+            self._config.graph_primary, self._config.graph_secondary
+        )
+
         self.setWindowTitle("Git Graph Visualizer")
         self.resize(1000, 820)
         self.setMinimumSize(760, 600)
-        self.setStyleSheet(stylesheet())
+        self.setStyleSheet(stylesheet(self._config))
 
         central = QWidget(self)
         central.setObjectName("Central")
@@ -128,6 +137,12 @@ class MainWindow(QMainWindow):
         self._refresh_button.setEnabled(False)
         self._refresh_button.clicked.connect(self._refresh_repository)
 
+        self._settings_button = QPushButton("[ ⚙ Configurações ]", self)
+        self._settings_button.setToolTip(
+            "Muda as cores do aplicativo e do grafo"
+        )
+        self._settings_button.clicked.connect(self._open_settings)
+
         self._select_button = QPushButton("[ Selecionar pasta… ]", self)
         self._select_button.setObjectName("PrimaryButton")
         self._select_button.clicked.connect(self._select_repository)
@@ -136,6 +151,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._branch_label)
         layout.addStretch(1)
         layout.addWidget(self._refresh_button)
+        layout.addWidget(self._settings_button)
         layout.addWidget(self._select_button)
         return layout
 
@@ -398,6 +414,29 @@ class MainWindow(QMainWindow):
         if self._current_path is not None:
             self._load_repository(self._current_path)
 
+    def _open_settings(self) -> None:
+        """Abre o diálogo de cores e aplica/salva o resultado."""
+        dialog = SettingsDialog(self._config, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._apply_config(dialog.result_config(), save=True)
+
+    def _apply_config(self, config: AppConfig, *, save: bool) -> None:
+        """Aplica as cores na interface e no grafo; opcionalmente salva."""
+        self._config = config
+        self._accent_text = accent_text_color(config.app_primary)
+        set_lane_colors(config.graph_primary, config.graph_secondary)
+        self.setStyleSheet(stylesheet(config))
+        self._commits_table.viewport().update()
+        if save:
+            try:
+                save_config(config)
+            except OSError as exc:
+                QMessageBox.warning(
+                    self,
+                    "Não foi possível salvar as configurações",
+                    str(exc),
+                )
+
     def _load_repository(self, path: Path) -> None:
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
@@ -629,7 +668,7 @@ class MainWindow(QMainWindow):
             self._send_button.setText("[ Enviar ]")
             self._show_commit_hint(
                 "Digite a mensagem do commit antes de enviar.",
-                ACCENT_TEXT,
+                self._accent_text,
             )
             self._commit_message_edit.setFocus()
             return
@@ -655,7 +694,7 @@ class MainWindow(QMainWindow):
             self._show_commit_hint(
                 f"Confirmar envio {description} com '{message}'? "
                 "Pressione Enter de novo ou clique em [ Confirmar? ].",
-                ACCENT_TEXT,
+                self._accent_text,
             )
             return
 

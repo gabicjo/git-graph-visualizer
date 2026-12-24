@@ -8,6 +8,7 @@ de destaque da interface.
 
 from __future__ import annotations
 
+from .config import AppConfig
 from .models import ChangeKind
 
 # ----------------------------------------------------------------------
@@ -21,10 +22,31 @@ BORDER = "#26262C"
 TEXT = "#EDEDEF"
 TEXT_MUTED = "#9B9BA4"
 TEXT_FAINT = "#6E6E78"
+# Valores padrão do acento (usados se nenhuma configuração for dada).
 ACCENT = "#7D39EB"
 ACCENT_HOVER = "#8F56F0"
-# Texto sobre o fundo translúcido do acento (roxo puro é escuro demais).
+# Texto sobre o fundo translúcido do acento (cor pura é escura demais).
 ACCENT_TEXT = "#C2A3F5"
+
+
+def _mix(color: str, other: str, ratio: float) -> str:
+    """Mistura ``color`` com ``other`` na proporção ``ratio`` (0..1)."""
+    r1, g1, b1 = (int(color[i : i + 2], 16) for i in (1, 3, 5))
+    r2, g2, b2 = (int(other[i : i + 2], 16) for i in (1, 3, 5))
+    r = round(r1 + (r2 - r1) * ratio)
+    g = round(g1 + (g2 - g1) * ratio)
+    b = round(b1 + (b2 - b1) * ratio)
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def accent_hover_color(accent: str) -> str:
+    """Cor de hover do acento, derivada dele."""
+    return _mix(accent, "#FFFFFF", 0.15)
+
+
+def accent_text_color(accent: str) -> str:
+    """Cor legível de texto sobre o acento translúcido."""
+    return _mix(accent, "#FFFFFF", 0.52)
 
 MONO_FONT = "JetBrainsMono Nerd Font Mono"
 FONT_FAMILY = (
@@ -74,8 +96,12 @@ def _row_rules() -> str:
     )
 
 
-def stylesheet() -> str:
+def stylesheet(config: AppConfig | None = None) -> str:
     """Retorna a folha de estilo completa do aplicativo."""
+    cfg = config or AppConfig()
+    accent = cfg.app_primary
+    accent_hover = accent_hover_color(accent)
+    accent_text = accent_text_color(accent)
     return f"""
 * {{
     font-family: {FONT_FAMILY};
@@ -99,8 +125,8 @@ QLabel#RepoName {{
 }}
 
 QLabel#BranchPill {{
-    background-color: {_rgba(ACCENT, 0.18)};
-    color: {ACCENT_TEXT};
+    background-color: {_rgba(accent, 0.18)};
+    color: {accent_text};
     border-radius: 0px;
     padding: 3px 10px;
     font-weight: 600;
@@ -145,12 +171,12 @@ QPushButton:disabled {{
 }}
 
 QPushButton#PrimaryButton {{
-    background-color: {ACCENT};
-    border: 1px solid {ACCENT};
+    background-color: {accent};
+    border: 1px solid {accent};
     color: #FFFFFF;
 }}
 
-QPushButton#PrimaryButton:hover {{ background-color: {ACCENT_HOVER}; }}
+QPushButton#PrimaryButton:hover {{ background-color: {accent_hover}; }}
 
 QListWidget#StatusList, QListWidget#CommitFilesList, QTableWidget#CommitsTable {{
     background-color: transparent;
@@ -209,11 +235,11 @@ QLineEdit {{
     border: 1px solid {BORDER};
     border-radius: 0px;
     padding: 7px 10px;
-    selection-background-color: {ACCENT};
+    selection-background-color: {accent};
     selection-color: #FFFFFF;
 }}
 
-QLineEdit:focus {{ border: 1px solid {ACCENT}; }}
+QLineEdit:focus {{ border: 1px solid {accent}; }}
 
 QLabel#StatusBadge {{
     border-radius: 0px;
