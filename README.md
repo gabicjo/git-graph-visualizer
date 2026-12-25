@@ -5,7 +5,12 @@ Selecione a pasta de um repositório e veja, num design system dark inspirado
 nas referências em `inspo/`:
 
 - **Topo** — nome do repositório e branch atual (ou `detached @ <hash>`)
-  num botão clicável que abre o seletor de branches;
+  num botão clicável que abre o seletor de branches. Ao lado da branch,
+  um selo discreto mostra o estado do upstream usando somente refs locais:
+  `✓ sincronizado`, `↑N` para commits à frente, `↓N` para commits atrás ou
+  `↑N ↓N` para divergência. O tooltip identifica o upstream (ex.: `origin/main`);
+  sem upstream ou em detached HEAD o selo fica oculto. F5/Atualizar recalcula
+  esse estado sem fazer `fetch`, `pull` ou qualquer outra chamada de rede;
 - **Arquivos alterados** — `git status` em relação ao último commit, com
   badges por tipo: `A` adicionado, `M` modificado, `D` removido, `R` renomeado
   (exibido como `antigo → novo`), `?` não rastreado, incluindo staged;

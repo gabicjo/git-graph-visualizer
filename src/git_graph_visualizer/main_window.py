@@ -265,6 +265,11 @@ class MainWindow(QMainWindow):
         self._branch_button.setVisible(False)
         self._branch_button.clicked.connect(self._show_branch_popup)
 
+        self._sync_badge = QLabel("", self)
+        self._sync_badge.setObjectName("SyncBadge")
+        self._sync_badge.setAccessibleName("Estado de sincronização do upstream")
+        self._sync_badge.setVisible(False)
+
         # Indicador discreto de carregamento: a janela segue
         # interativa (sem cursor de espera) enquanto o Git lê em
         # segundo plano.
@@ -302,6 +307,7 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(self._repo_name_label)
         layout.addWidget(self._branch_button)
+        layout.addWidget(self._sync_badge)
         layout.addStretch(1)
         layout.addWidget(self._loading_bar)
         layout.addWidget(self._refresh_button)
@@ -1159,6 +1165,7 @@ class MainWindow(QMainWindow):
             self._branch_button.setToolTip(
                 "HEAD destacado — clique para selecionar uma branch"
             )
+        self._update_sync_badge(snapshot.info.upstream, snapshot.info.ahead, snapshot.info.behind)
         self._refresh_button.setEnabled(True)
         self._empty_state.setVisible(False)
         self._content.setVisible(True)
@@ -1169,6 +1176,46 @@ class MainWindow(QMainWindow):
         if not restored:
             self._commits_table.scrollToTop()
         self._record_repository(snapshot.info.root)
+
+    def _update_sync_badge(
+        self, upstream: str | None, ahead: int, behind: int
+    ) -> None:
+        """Mostra o estado local do upstream, sem executar operações de rede."""
+        if upstream is None:
+            self._sync_badge.setVisible(False)
+            self._sync_badge.setText("")
+            self._sync_badge.setToolTip("")
+            self._sync_badge.setAccessibleDescription("")
+            return
+
+        if ahead == 0 and behind == 0:
+            text = "✓ sincronizado"
+            tooltip = f"Sincronizado com {upstream}"
+            state = "synced"
+        elif behind == 0:
+            text = f"↑{ahead}"
+            tooltip = f"{ahead} commit{'s' if ahead != 1 else ''} para enviar em {upstream}"
+            state = "ahead"
+        elif ahead == 0:
+            text = f"↓{behind}"
+            tooltip = f"{behind} commit{'s' if behind != 1 else ''} para receber em {upstream}"
+            state = "behind"
+        else:
+            text = f"↑{ahead} ↓{behind}"
+            tooltip = (
+                f"{ahead} commit{'s' if ahead != 1 else ''} para enviar, "
+                f"{behind} para receber em {upstream}"
+            )
+            state = "diverged"
+
+        self._sync_badge.setText(text)
+        self._sync_badge.setToolTip(tooltip)
+        self._sync_badge.setAccessibleName(f"Estado de sincronização: {text}")
+        self._sync_badge.setAccessibleDescription(tooltip)
+        self._sync_badge.setProperty("syncState", state)
+        self._sync_badge.style().unpolish(self._sync_badge)
+        self._sync_badge.style().polish(self._sync_badge)
+        self._sync_badge.setVisible(True)
 
     # ------------------------------------------------------------------
     # Card de arquivos alterados

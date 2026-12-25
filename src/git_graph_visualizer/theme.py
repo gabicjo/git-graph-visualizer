@@ -415,6 +415,35 @@ QLabel#StatusBadge {{
     font-size: 11px;
 }}
 
+QLabel#SyncBadge {{
+    border-radius: 0px;
+    padding: 3px 8px;
+    font-weight: 700;
+    font-size: 11px;
+    background-color: {SELECTED};
+    color: {TEXT_MUTED};
+}}
+
+QLabel#SyncBadge[syncState="synced"] {{
+    background-color: {_rgba(KIND_TEXT_COLORS[ChangeKind.ADDED], 0.16)};
+    color: {KIND_TEXT_COLORS[ChangeKind.ADDED]};
+}}
+
+QLabel#SyncBadge[syncState="ahead"] {{
+    background-color: {_rgba(KIND_TEXT_COLORS[ChangeKind.MODIFIED], 0.16)};
+    color: {KIND_TEXT_COLORS[ChangeKind.MODIFIED]};
+}}
+
+QLabel#SyncBadge[syncState="behind"] {{
+    background-color: {_rgba(KIND_TEXT_COLORS[ChangeKind.RENAMED], 0.16)};
+    color: {KIND_TEXT_COLORS[ChangeKind.RENAMED]};
+}}
+
+QLabel#SyncBadge[syncState="diverged"] {{
+    background-color: {_rgba(KIND_TEXT_COLORS[ChangeKind.COPIED], 0.16)};
+    color: {KIND_TEXT_COLORS[ChangeKind.COPIED]};
+}}
+
 {_badge_rules()}
 
 {_row_rules()}
