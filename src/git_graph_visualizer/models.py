@@ -182,3 +182,4 @@ class RepositorySnapshot:
     commits: tuple[CommitInfo, ...]
     branches: tuple[str, ...] = ()
     total_commits: int = 0
+    remote_branches: tuple[str, ...] = ()

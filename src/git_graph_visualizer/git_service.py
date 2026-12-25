@@ -69,6 +69,7 @@ class GitService:
             commits=self.list_commits(info.root, limit=commit_limit),
             branches=self.list_branches(info.root),
             total_commits=self.count_commits(info.root),
+            remote_branches=self.list_remote_branches(info.root),
         )
 
     def resolve_repository(self, path: Path) -> RepositoryInfo:
@@ -113,6 +114,18 @@ class GitService:
             return ()
         return tuple(
             line.strip() for line in raw.splitlines() if line.strip()
+        )
+
+    def list_remote_branches(self, root: Path) -> tuple[str, ...]:
+        """Nomes de refs remotas, exceto os ponteiros simbólicos ``*/HEAD``."""
+        raw = self._run(
+            root,
+            ["branch", "--remotes", "--format=%(refname:short)"],
+        )
+        return tuple(
+            name
+            for line in raw.splitlines()
+            if (name := line.strip()) and not name.endswith("/HEAD")
         )
 
     def list_changes(self, root: Path) -> tuple[FileChange, ...]:
@@ -380,6 +393,34 @@ class GitService:
     def checkout_branch(self, root: Path, branch: str) -> None:
         """Seleciona uma branch existente (``git checkout``)."""
         self._run(root, ["checkout", branch])
+
+    def checkout_remote_branch(self, root: Path, remote_branch: str) -> str:
+        """Seleciona a branch local correspondente a uma ref remota.
+
+        Se a branch local ainda não existe, ela é criada com tracking da ref.
+        """
+        if remote_branch not in self.list_remote_branches(root):
+            raise GitError(
+                f"A branch remota '{remote_branch}' não está disponível."
+            )
+
+        remote, separator, local_branch = remote_branch.partition("/")
+        if not separator or not remote or not local_branch:
+            raise GitError(f"Nome de branch remota inválido: {remote_branch!r}")
+
+        local_branch = self._validate_branch_name(root, local_branch)
+        if local_branch in self.list_branches(root):
+            self.checkout_branch(root, local_branch)
+        else:
+            self._run(
+                root,
+                ["checkout", "--track", "-b", local_branch, remote_branch],
+            )
+        return local_branch
+
+    def fetch_all_remotes(self, root: Path) -> None:
+        """Busca explicitamente atualizações de todos os remotos."""
+        self._run(root, ["fetch", "--all"])
 
     def rename_branch(self, root: Path, old: str, new: str) -> str:
         """Renomeia a branch (``git branch -m``); retorna o nome novo."""

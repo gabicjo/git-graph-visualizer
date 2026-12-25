@@ -198,6 +198,8 @@ class MainWindow(QMainWindow):
         self._diff_expanded: dict[CommitFileChange, QListWidgetItem] = {}
         self._change_items: dict[CommitFileChange, QListWidgetItem] = {}
         self._file_diff_generation = 0
+        self._fetching = False
+        self._fetch_request_id = 0
         self._active_task_signals: set[TaskSignals] = set()
 
         self._config = (
@@ -869,6 +871,69 @@ class MainWindow(QMainWindow):
                     self._config.commit_page_size, len(self._all_commits)
                 ),
             )
+
+    def _request_fetch(self) -> None:
+        """Confirma e busca explicitamente todas as branches remotas."""
+        if (
+            self._snapshot is None
+            or self._snapshot_loading
+            or self._fetching
+        ):
+            return
+
+        root = self._snapshot.info.root
+        answer = QMessageBox.question(
+            self,
+            "Buscar branches remotas",
+            "Buscar atualizações de todos os remotos agora?\n\n"
+            "Esta operação acessa a rede e atualiza as refs remotas locais.",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        self._close_branch_popup()
+        self._fetching = True
+        self._fetch_request_id += 1
+        request_id = self._fetch_request_id
+
+        def handle_success(rid: int, _result: object) -> None:
+            if rid != self._fetch_request_id:
+                return
+            self._fetching = False
+            if self._current_path != root:
+                return
+
+            def show_success(_snapshot: RepositorySnapshot) -> None:
+                self._show_commit_hint(
+                    "Branches remotas atualizadas.",
+                    KIND_TEXT_COLORS[ChangeKind.ADDED],
+                )
+
+            self._load_repository(root, on_success=show_success)
+
+        def handle_failure(rid: int, exc: Exception) -> None:
+            if rid != self._fetch_request_id:
+                return
+            self._fetching = False
+            if self._current_path != root:
+                return
+            QMessageBox.critical(
+                self,
+                "Fetch não concluído",
+                "Não foi possível buscar branches remotas. "
+                "Verifique a conexão e as configurações dos remotos.\n\n"
+                f"{exc}",
+            )
+
+        self._start_background_task(
+            request_id,
+            lambda: self._service.fetch_all_remotes(root),
+            handle_success,
+            handle_failure,
+        )
 
     def _request_pull(self) -> None:
         """Prevê a pull, confirma a operação e executa git pull --ff-only."""
@@ -1805,6 +1870,7 @@ class MainWindow(QMainWindow):
         info = snapshot.info
         current = info.branch
         branches = snapshot.branches
+        remote_branches = getattr(snapshot, "remote_branches", ())
         others = [name for name in branches if name != current]
 
         popup = QWidget(self, Qt.WindowType.Popup)
@@ -1900,6 +1966,41 @@ class MainWindow(QMainWindow):
 
             branches_layout.addLayout(row)
 
+        remote_title = QLabel("REMOTAS", branches_container)
+        remote_title.setObjectName("BranchPopupTitle")
+        branches_layout.addWidget(remote_title)
+        if not remote_branches:
+            remote_empty = QLabel(
+                "Nenhuma branch remota disponível. Use buscar para atualizar.",
+                branches_container,
+            )
+            remote_empty.setObjectName("Muted")
+            remote_empty.setWordWrap(True)
+            branches_layout.addWidget(remote_empty)
+        for remote_branch in remote_branches:
+            local_name = remote_branch.partition("/")[2]
+            is_current = local_name == current
+            remote_button = QPushButton(
+                ("✓ " if is_current else "↳ ") + remote_branch,
+                branches_container,
+            )
+            remote_button.setObjectName("BranchRowName")
+            remote_button.setToolTip(
+                f"Selecionar '{remote_branch}'"
+                + (
+                    f" usando a branch local '{local_name}'"
+                    if local_name in branches
+                    else f" criando '{local_name}' com tracking"
+                )
+            )
+            remote_button.setEnabled(not is_current)
+            remote_button.clicked.connect(
+                lambda _checked=False, b=remote_branch: (
+                    self._checkout_remote_branch(b)
+                )
+            )
+            branches_layout.addWidget(remote_button)
+
         left.addWidget(self._popup_scroll_area(branches_container))
 
         separator = QFrame(popup)
@@ -1923,6 +2024,15 @@ class MainWindow(QMainWindow):
             )
         new_button.clicked.connect(self._create_branch_flow)
         actions.addWidget(new_button)
+
+        fetch_button = QPushButton("[ Buscar remotas… ]", popup)
+        fetch_button.setToolTip(
+            "Confirma e busca atualizações de todos os remotos "
+            "em segundo plano"
+        )
+        fetch_button.setEnabled(not self._fetching)
+        fetch_button.clicked.connect(self._request_fetch)
+        actions.addWidget(fetch_button)
         actions.addStretch(1)
 
         merge_button = QPushButton("[ Fazer merge… ]", popup)
@@ -2078,6 +2188,34 @@ class MainWindow(QMainWindow):
             if error is not None:
                 QMessageBox.critical(
                     self, "Não foi possível trocar de branch", str(error)
+                )
+
+        self._load_repository(
+            root, on_success=show_checkout_error, on_failure=show_checkout_error
+        )
+
+    def _checkout_remote_branch(self, remote_branch: str) -> None:
+        """Seleciona a branch local rastreada pela ref remota escolhida."""
+        self._close_branch_popup()
+        if self._snapshot is None:
+            return
+        root = self._snapshot.info.root
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        error: GitError | None = None
+        try:
+            self._service.checkout_remote_branch(root, remote_branch)
+        except GitError as exc:
+            error = exc
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        def show_checkout_error(_result: object) -> None:
+            if error is not None:
+                QMessageBox.critical(
+                    self,
+                    "Não foi possível trocar para a branch remota",
+                    str(error),
                 )
 
         self._load_repository(
