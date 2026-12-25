@@ -393,6 +393,32 @@ class GitService:
             raise GitError("O merge foi feito, mas o HEAD não foi lido.")
         return new_head.strip()
 
+    def revert_commit(self, root: Path, commit: str) -> str:
+        """Reverte ``commit`` criando um commit novo; retorna o novo HEAD.
+
+        Recusa commits de merge (mais de um pai): escolher qual parente
+        desfazer exigiria ``git revert -m``, e isso não é adivinhado aqui.
+        Em conflito, o ``git revert`` para e o erro sobe como ``GitError``.
+        """
+        target = commit.strip()
+        if not target:
+            raise GitError("O commit para reverter não pode ficar vazio.")
+        parents = self._run_optional(
+            root, ["rev-list", "--parents", "-n", "1", target]
+        )
+        fields = parents.split() if parents is not None else []
+        if len(fields) > 2:
+            raise GitError(
+                f"O commit {target[:7]} é um commit de merge; revertê-lo "
+                "exige escolher qual parente desfazer (git revert -m), "
+                "o que ainda não é suportado."
+            )
+        self._run(root, ["revert", "--no-edit", target])
+        new_head = self._run_optional(root, ["rev-parse", "HEAD"])
+        if new_head is None:
+            raise GitError("O revert foi feito, mas o HEAD não foi lido.")
+        return new_head.strip()
+
     @staticmethod
     def _paths_of(changes: tuple[FileChange, ...]) -> list[str]:
         """Caminhos únicos (origem + destino em renomeações), em ordem."""
