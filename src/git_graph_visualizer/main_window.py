@@ -24,6 +24,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
+    QContextMenuEvent,
     QFont,
     QKeyEvent,
     QKeySequence,
@@ -487,7 +488,8 @@ class MainWindow(QMainWindow):
             QTableWidget.SelectionMode.SingleSelection
         )
         self._commits_table.setToolTip(
-            "↑/↓ navega; Enter abre o detalhe; Ctrl+C copia a célula"
+            "↑/↓ navega; Enter abre o detalhe; Ctrl+C copia a célula; "
+            "botão direito/Menu abre ações do commit"
         )
         self._commits_table.installEventFilter(self)
         self._commits_table.setWordWrap(False)
@@ -2388,6 +2390,13 @@ class MainWindow(QMainWindow):
             if isinstance(change, CommitFileChange):
                 self._toggle_commit_file_diff(change)
                 return True
+        if (
+            event.type() == QEvent.Type.ContextMenu
+            and watched is self._commits_table
+            and isinstance(event, QContextMenuEvent)
+        ):
+            self._show_commit_context_menu(event.pos())
+            return True
         if event.type() == QEvent.Type.KeyPress and isinstance(
             event, QKeyEvent
         ):
@@ -2476,6 +2485,158 @@ class MainWindow(QMainWindow):
             self._populate_commit_detail(
                 self._commits[row_index], graph_row
             )
+
+    def _show_commit_context_menu(self, pos: QPoint) -> None:
+        """Menu de contexto da linha de commit (botão direito ou Menu)."""
+        row_index = self._commits_table.indexAt(pos).row()
+        if not (0 <= row_index < len(self._commits)):
+            return
+        current_column = self._commits_table.currentColumn()
+        self._commits_table.setCurrentCell(
+            row_index, current_column if current_column >= 0 else 1
+        )
+        commit = self._commits[row_index]
+        has_hash = bool(commit.hash.strip())
+
+        menu = QMenu(self._commits_table)
+        copy_hash = menu.addAction("Copiar hash")
+        copy_hash.setEnabled(has_hash)
+        copy_hash.triggered.connect(
+            lambda _checked=False: self._copy_commit_text(
+                commit.hash, "Hash copiado"
+            )
+        )
+        copy_message = menu.addAction("Copiar mensagem")
+        copy_message.setEnabled(bool(commit.subject.strip()))
+        copy_message.triggered.connect(
+            lambda _checked=False: self._copy_commit_text(
+                commit.subject, "Mensagem copiada"
+            )
+        )
+        menu.addSeparator()
+        create_branch = menu.addAction(
+            "Criar branch a partir deste commit…"
+        )
+        create_branch.setEnabled(has_hash)
+        create_branch.triggered.connect(
+            lambda _checked=False: self._create_branch_at_commit_flow(
+                commit
+            )
+        )
+        checkout = menu.addAction("Mudar para este commit…")
+        checkout.setEnabled(has_hash)
+        checkout.triggered.connect(
+            lambda _checked=False: self._checkout_commit_flow(commit)
+        )
+        if not has_hash:
+            copy_hash.setToolTip("Commit sem hash carregado")
+            create_branch.setToolTip("Commit sem hash carregado")
+            checkout.setToolTip("Commit sem hash carregado")
+        menu.exec(self._commits_table.viewport().mapToGlobal(pos))
+
+    def _copy_commit_text(self, text: str, label: str) -> None:
+        """Copia ``text`` e mostra o resultado na dica do compositor."""
+        QApplication.clipboard().setText(text)
+        preview = text if len(text) <= 60 else f"{text[:57]}…"
+        self._show_commit_hint(f"{label}: {preview}")
+
+    def _create_branch_at_commit_flow(self, commit: CommitInfo) -> None:
+        """Pede o nome e cria uma branch apontando para ``commit``."""
+        if self._snapshot is None:
+            return
+        root = self._snapshot.info.root
+
+        name, accepted = QInputDialog.getText(
+            self,
+            "Nova branch a partir deste commit",
+            f"Nome da nova branch em {commit.short_hash} "
+            f"({commit.subject})\n"
+            "(ela será criada e selecionada):",
+            QLineEdit.EchoMode.Normal,
+            "",
+        )
+        if not accepted or not name.strip():
+            return
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            created = self._service.create_branch_at(
+                root, name, commit.hash
+            )
+        except GitError as exc:
+            QMessageBox.critical(
+                self, "Não foi possível criar a branch", str(exc)
+            )
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self._load_repository(
+            root,
+            on_success=lambda _snapshot: self._show_commit_hint(
+                f"Branch '{created}' criada em {commit.short_hash} "
+                "e selecionada.",
+                KIND_TEXT_COLORS[ChangeKind.ADDED],
+            ),
+        )
+
+    def _checkout_commit_flow(self, commit: CommitInfo) -> None:
+        """Confirma em dois passos e muda para ``commit`` (HEAD destacado)."""
+        if self._snapshot is None:
+            return
+        root = self._snapshot.info.root
+
+        first = QMessageBox.question(
+            self,
+            "Mudar para este commit",
+            f"Mudar para o commit {commit.short_hash} "
+            f"({commit.subject})?\n\n"
+            "O HEAD ficará destacado: os próximos commits não "
+            "pertencerão a uma branch até você selecionar uma.\n"
+            "Alterações locais que o Git recusar impedem a mudança.",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if first != QMessageBox.StandardButton.Yes:
+            return
+        second = QMessageBox.question(
+            self,
+            "Confirmar checkout destacado",
+            f"Confirmar checkout destacado em {commit.short_hash}?\n"
+            "Você poderá voltar a uma branch pelo seletor no topo.",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if second != QMessageBox.StandardButton.Yes:
+            return
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        error: GitError | None = None
+        try:
+            self._service.checkout_commit(root, commit.hash)
+        except GitError as exc:
+            error = exc
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        def show_outcome(_result: object) -> None:
+            if error is not None:
+                QMessageBox.critical(
+                    self,
+                    "Não foi possível mudar para o commit",
+                    str(error),
+                )
+                return
+            self._show_commit_hint(
+                f"HEAD destacado em {commit.short_hash}.",
+                KIND_TEXT_COLORS[ChangeKind.ADDED],
+            )
+
+        self._load_repository(
+            root, on_success=show_outcome, on_failure=show_outcome
+        )
 
     def _copy_current_commit(self) -> None:
         """Ctrl+C: hash completo, ou o assunto/data conforme a coluna."""
