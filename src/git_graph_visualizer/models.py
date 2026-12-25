@@ -86,6 +86,8 @@ class CommitInfo:
             para o commit, sem os prefixos ``HEAD ->``/``tag:``.
         branches: Nomes das branches locais que apontam para o commit.
         is_head: True se este commit é o HEAD atual.
+        author_name: Nome do autor (``%an``).
+        author_email: E-mail do autor (``%ae``).
     """
 
     hash: str
@@ -95,11 +97,20 @@ class CommitInfo:
     refs: tuple[str, ...] = ()
     is_head: bool = False
     branches: tuple[str, ...] = ()
+    author_name: str = ""
+    author_email: str = ""
 
     @property
     def short_hash(self) -> str:
         """Hash curto (7 caracteres) para exibição."""
         return self.hash[:7]
+
+    @property
+    def author_label(self) -> str:
+        """Autor formatado para exibição (``Nome <email>``)."""
+        if self.author_name and self.author_email:
+            return f"{self.author_name} <{self.author_email}>"
+        return self.author_name or self.author_email
 
     @property
     def date(self) -> datetime:

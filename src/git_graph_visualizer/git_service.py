@@ -160,7 +160,7 @@ class GitService:
         """Histórico completo (--all, topo-order) até ``limit`` commits."""
         if self._run_optional(root, ["rev-parse", "--verify", "-q", "HEAD"]) is None:
             return ()  # Repositório ainda sem nenhum commit.
-        fmt = "%H%x1f%P%x1f%ct%x1f%s%x1f%D%x1e"
+        fmt = "%H%x1f%P%x1f%ct%x1f%s%x1f%D%x1f%an%x1f%ae%x1e"
         raw = self._run(
             root,
             ["log", "--all", "--topo-order", f"--max-count={limit}", f"--format={fmt}"],
@@ -172,9 +172,17 @@ class GitService:
             if not record:
                 continue
             fields = record.split(_FIELD_SEP)
-            if len(fields) != 5:
+            if len(fields) != 7:
                 continue
-            commit_hash, parents, timestamp, subject, refs_raw = fields
+            (
+                commit_hash,
+                parents,
+                timestamp,
+                subject,
+                refs_raw,
+                author_name,
+                author_email,
+            ) = fields
             refs, is_head, branches = self._parse_refs(refs_raw, local_branches)
             commits.append(
                 CommitInfo(
@@ -185,6 +193,8 @@ class GitService:
                     refs=refs,
                     is_head=is_head,
                     branches=branches,
+                    author_name=author_name,
+                    author_email=author_email,
                 )
             )
         return tuple(commits)
