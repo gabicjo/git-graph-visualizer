@@ -40,6 +40,15 @@ class FunctionTask(QRunnable):
         try:
             result = self._function()
         except Exception as exc:  # noqa: BLE001 - volta para a thread da UI tratar
-            self.signals.failed.emit(self._request_id, exc)
+            self._emit("failed", exc)
         else:
-            self.signals.finished.emit(self._request_id, result)
+            self._emit("finished", result)
+
+    def _emit(self, signal_name: str, payload: object) -> None:
+        # Se a janela fechou durante a tarefa, o objeto dos sinais pode
+        # já ter sido destruído no encerramento; emitir falharia com
+        # RuntimeError, e ninguém mais está ouvindo mesmo.
+        try:
+            getattr(self.signals, signal_name).emit(self._request_id, payload)
+        except RuntimeError:
+            pass
