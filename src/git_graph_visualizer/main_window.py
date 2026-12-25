@@ -1626,10 +1626,17 @@ class MainWindow(QMainWindow):
             hint.setFixedWidth(260)
             left.addWidget(hint)
 
+        # A lista de branches rola dentro do popup: sem limite de altura,
+        # um repositório com muitas branches estouraria a tela.
+        branches_container = QWidget(popup)
+        branches_layout = QVBoxLayout(branches_container)
+        branches_layout.setContentsMargins(0, 0, 0, 0)
+        branches_layout.setSpacing(8)
+
         if not branches:
             empty = QLabel("Nenhuma branch local ainda.", popup)
             empty.setObjectName("Muted")
-            left.addWidget(empty)
+            branches_layout.addWidget(empty)
 
         for branch in branches:
             is_current = branch == current
@@ -1685,7 +1692,9 @@ class MainWindow(QMainWindow):
                 )
                 row.addWidget(remove_button)
 
-            left.addLayout(row)
+            branches_layout.addLayout(row)
+
+        left.addWidget(self._popup_scroll_area(branches_container))
 
         separator = QFrame(popup)
         separator.setFrameShape(QFrame.Shape.HLine)
@@ -1740,15 +1749,20 @@ class MainWindow(QMainWindow):
         outer.addWidget(merge_separator)
 
         merge_panel = QWidget(popup)
-        merge_layout = QVBoxLayout(merge_panel)
-        merge_layout.setContentsMargins(0, 0, 0, 0)
-        merge_layout.setSpacing(8)
+        merge_outer = QVBoxLayout(merge_panel)
+        merge_outer.setContentsMargins(0, 0, 0, 0)
+        merge_outer.setSpacing(8)
         if current is not None:
             merge_title = QLabel(
                 f"MERGE PARA '{current}'", merge_panel
             )
             merge_title.setObjectName("BranchPopupTitle")
-            merge_layout.addWidget(merge_title)
+            merge_outer.addWidget(merge_title)
+            # As origens do merge também rolam, pelo mesmo motivo.
+            merge_container = QWidget(merge_panel)
+            merge_layout = QVBoxLayout(merge_container)
+            merge_layout.setContentsMargins(0, 0, 0, 0)
+            merge_layout.setSpacing(8)
             for other in others:
                 merge_row_button = QPushButton(other, merge_panel)
                 merge_row_button.setObjectName("BranchRowName")
@@ -1769,6 +1783,9 @@ class MainWindow(QMainWindow):
             merge_hint.setWordWrap(True)
             merge_hint.setFixedWidth(180)
             merge_layout.addWidget(merge_hint)
+            merge_outer.addWidget(
+                self._popup_scroll_area(merge_container)
+            )
         merge_panel.setVisible(False)
         outer.addWidget(merge_panel)
 
