@@ -10,7 +10,14 @@ nas referências em `inspo/`:
   badges por tipo: `A` adicionado, `M` modificado, `D` removido, `R` renomeado
   (exibido como `antigo → novo`), `?` não rastreado, incluindo staged;
 - **Commits** — tabela com o grafo de branches/merges desenhado em lanes
-  coloridas, hash curto, mensagem e data (limite de 100 commits, `--all`).
+  coloridas, hash curto, mensagem e data (`--all`, `--topo-order`). O app
+  carrega 100 commits por página; quando o repositório tem mais, o chip
+  mostra `N de M` (histórico parcial) e o rodapé do card oferece
+  `[ Carregar mais N ]` — a próxima página por `--skip`, mantendo a ordem
+  e sem repetir commits — e `[ Carregar tudo ]`, limitado a 5.000 commits
+  para não travar a interface. Repositórios com até uma página não mostram
+  botão extra. O tamanho da página pode ser mudado em `config.json`
+  (`commit_page_size`, padrão 100).
   Acima da tabela, a busca ao vivo filtra por trecho da mensagem, hash
   curto/completo ou nome/e-mail do autor (sem diferenciar maiúsculas).
   `[ Filtros ]` abre os filtros adicionais de branch (commits alcançáveis
@@ -23,7 +30,9 @@ nas referências em `inspo/`:
   (verde) e removidas (vermelho) ao lado de cada arquivo e os totais do
   commit.
 
-O botão **Atualizar** (ou `F5`) recarrega status e commits manualmente.
+O botão **Atualizar** (ou `F5`) recarrega status e commits manualmente e
+mantém a mesma quantidade de commits já carregada (nunca volta sozinho para
+a primeira página).
 
 ### Teclado
 
@@ -119,7 +128,6 @@ src/git_graph_visualizer/
 
 ## Fora do escopo da v1
 
-Pull/push, difflines de conteúdo, carregamento incremental além de
-100 commits, busca no histórico além do que foi carregado, tema claro. O grafo
-desenha branches e merges existentes; tags/branches aparecem no
-tooltip da mensagem do commit.
+Pull/push, difflines de conteúdo, busca no histórico além do que foi
+carregado, tema claro. O grafo desenha branches e merges existentes;
+tags/branches aparecem no tooltip da mensagem do commit.

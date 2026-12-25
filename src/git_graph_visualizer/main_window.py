@@ -81,6 +81,10 @@ from .workers import FunctionTask, TaskSignals
 
 _T = TypeVar("_T")
 
+# Limite de segurança para [ Carregar tudo ]: evita travar a interface
+# (e o desenho do grafo) em repositórios gigantes.
+MAX_LOAD_ALL_COMMITS = 5000
+
 # Símbolo exibido no início de cada arquivo, por tipo de mudança.
 KIND_SYMBOLS: dict[ChangeKind, str] = {
     ChangeKind.ADDED: "+",
@@ -118,6 +122,7 @@ class MainWindow(QMainWindow):
         self._snapshot: RepositorySnapshot | None = None
         self._all_commits: tuple[CommitInfo, ...] = ()
         self._commits: tuple[CommitInfo, ...] = ()
+        self._total_commits = 0
         self._graph_rows: tuple[GraphRow, ...] = ()
         self._updating_filters = False
         self._commit_detail_open = False
@@ -135,6 +140,7 @@ class MainWindow(QMainWindow):
         # descartado quando chega, sem misturar repositórios/commits).
         self._snapshot_request_id = 0
         self._snapshot_loading = False
+        self._commits_request_id = 0
         self._detail_request_id = 0
         self._active_task_signals: set[TaskSignals] = set()
 
@@ -218,7 +224,8 @@ class MainWindow(QMainWindow):
 
         self._refresh_button = QPushButton("[ ↻ Atualizar ]", self)
         self._refresh_button.setToolTip(
-            "Recarrega status e commits (F5 ou Ctrl+R)"
+            "Recarrega status e commits (F5 ou Ctrl+R) e mantém "
+            "a mesma quantidade de commits já carregada"
         )
         self._refresh_button.setEnabled(False)
         self._refresh_button.clicked.connect(self._refresh_repository)
@@ -469,8 +476,44 @@ class MainWindow(QMainWindow):
             )
 
         layout.addWidget(self._commits_table, stretch=1)
+        layout.addWidget(self._build_commit_pager(card))
         layout.addWidget(self._build_commit_detail(card))
         return card
+
+    def _build_commit_pager(self, parent: QWidget) -> QFrame:
+        """Rodapé do card: carrega mais uma página ou todo o histórico."""
+        footer = QFrame(parent)
+        footer.setObjectName("CommitPager")
+        self._commit_pager = footer
+        layout = QHBoxLayout(footer)
+        layout.setContentsMargins(0, 6, 0, 0)
+        layout.setSpacing(8)
+
+        self._commit_pager_label = QLabel("", footer)
+        self._commit_pager_label.setObjectName("Faint")
+        self._commit_pager_label.setWordWrap(True)
+
+        self._load_more_button = QPushButton("", footer)
+        self._load_more_button.setAutoDefault(False)
+        self._load_more_button.clicked.connect(
+            lambda _checked=False: self._load_more_commits(load_all=False)
+        )
+
+        self._load_all_button = QPushButton("[ Carregar tudo ]", footer)
+        self._load_all_button.setAutoDefault(False)
+        self._load_all_button.setToolTip(
+            "Carrega o histórico até o limite de segurança de "
+            f"{MAX_LOAD_ALL_COMMITS:,} commits".replace(",", ".")
+        )
+        self._load_all_button.clicked.connect(
+            lambda _checked=False: self._load_more_commits(load_all=True)
+        )
+
+        layout.addWidget(self._commit_pager_label, stretch=1)
+        layout.addWidget(self._load_more_button)
+        layout.addWidget(self._load_all_button)
+        footer.setVisible(False)
+        return footer
 
     def _build_commit_search_bar(self, parent: QWidget) -> QHBoxLayout:
         """Busca ao vivo e botões [ Filtros ] e [ Limpar ] sobre a tabela."""
@@ -701,6 +744,8 @@ class MainWindow(QMainWindow):
         add(getattr(self, "_commit_date_to_check", None))
         add(getattr(self, "_commit_date_to_edit", None))
         add(getattr(self, "_commits_table", None))
+        add(getattr(self, "_load_more_button", None))
+        add(getattr(self, "_load_all_button", None))
         add(getattr(self, "_commit_files_list", None))
         add(getattr(self, "_detail_close_button", None))
         for previous, following in itertools.pairwise(chain):
@@ -719,7 +764,14 @@ class MainWindow(QMainWindow):
 
     def _refresh_repository(self) -> None:
         if self._current_path is not None:
-            self._load_repository(self._current_path)
+            # Previsível: o Atualizar mantém a quantidade já carregada
+            # (nunca reduz para a primeira página).
+            self._load_repository(
+                self._current_path,
+                commit_limit=max(
+                    self._config.commit_page_size, len(self._all_commits)
+                ),
+            )
 
     # ------------------------------------------------------------------
     # Persistência do último repositório e dos recentes
@@ -917,17 +969,27 @@ class MainWindow(QMainWindow):
         path: Path,
         *,
         silent: bool = False,
+        commit_limit: int | None = None,
         on_success: Callable[[RepositorySnapshot], None] | None = None,
         on_failure: Callable[[Exception], None] | None = None,
     ) -> int:
         """Carrega ``path`` em segundo plano; retorna o nº do pedido.
 
-        Com ``silent``, falhas não mostram diálogo. Os callbacks só
-        rodam se este pedido ainda for o mais recente quando terminar
-        (e, no sucesso, depois de o snapshot já estar na tela).
+        Com ``silent``, falhas não mostram diálogo. ``commit_limit``
+        define quantos commits pedir (padrão: o tamanho da página).
+        Os callbacks só rodam se este pedido ainda for o mais recente
+        quando terminar (e, no sucesso, depois de o snapshot já estar
+        na tela).
         """
         self._snapshot_request_id += 1
         request_id = self._snapshot_request_id
+        # Uma extensão de commits em voo pertence ao snapshot anterior.
+        self._commits_request_id += 1
+        limit = (
+            commit_limit
+            if commit_limit is not None
+            else self._config.commit_page_size
+        )
         # O popup de branches é do snapshot anterior; feche-o já.
         # Um diff em voo não é invalidado aqui: se este carregamento
         # falhar, o snapshot (e o painel) antigo continuam valendo e
@@ -971,7 +1033,7 @@ class MainWindow(QMainWindow):
 
         self._start_background_task(
             request_id,
-            lambda: self._service.load_snapshot(path),
+            lambda: self._service.load_snapshot(path, commit_limit=limit),
             handle_success,
             handle_failure,
         )
@@ -1004,6 +1066,7 @@ class MainWindow(QMainWindow):
         self._content.setVisible(True)
         self._content_scroll.setVisible(True)
         self._populate_status(snapshot.changes)
+        self._total_commits = snapshot.total_commits
         restored = self._populate_commits(snapshot.commits)
         if not restored:
             self._commits_table.scrollToTop()
@@ -2041,6 +2104,110 @@ class MainWindow(QMainWindow):
         self._update_filter_date_bounds()
         return self._render_commits(self._filtered_commits())
 
+    def _update_commit_pager(self) -> None:
+        """Mostra o rodapé só quando ainda há histórico não carregado."""
+        if not hasattr(self, "_commit_pager"):
+            return
+        loaded = len(self._all_commits)
+        total = max(self._total_commits, loaded)
+        partial = total > loaded
+        self._commit_pager.setVisible(partial)
+        if not partial:
+            return
+        remaining = total - loaded
+        next_page = min(self._config.commit_page_size, remaining)
+        self._commit_pager_label.setText(
+            f"Histórico parcial: {loaded} de {total} commits carregados."
+        )
+        self._load_more_button.setText(f"[ Carregar mais {next_page} ]")
+        self._load_more_button.setToolTip(
+            f"Busca os próximos {next_page} commits, em ordem, "
+            "sem repetir nenhum"
+        )
+        busy = self._snapshot_loading
+        self._load_more_button.setEnabled(not busy)
+        self._load_all_button.setEnabled(not busy)
+
+    def _load_more_commits(self, *, load_all: bool) -> None:
+        """Busca a próxima página (ou todo o histórico) em segundo plano."""
+        if self._current_path is None or self._snapshot is None:
+            return
+        root = self._current_path
+        already = len(self._all_commits)
+        total = max(self._total_commits, already)
+        page_size = self._config.commit_page_size
+
+        if load_all:
+            target = total
+            if total > MAX_LOAD_ALL_COMMITS:
+                limit_text = str(MAX_LOAD_ALL_COMMITS).replace(",", ".")
+                total_text = str(total).replace(",", ".")
+                answer = QMessageBox.question(
+                    self,
+                    "Carregar todo o histórico",
+                    f"O repositório tem {total_text} commits. Para não "
+                    "travar a interface, o limite é de "
+                    f"{limit_text} commits.\n\nCarregar até esse limite?",
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+                target = MAX_LOAD_ALL_COMMITS
+        else:
+            target = min(total, already + page_size)
+
+        if target <= already:
+            return
+
+        self._commits_request_id += 1
+        request_id = self._commits_request_id
+        existing = self._all_commits
+        self._set_snapshot_loading(True)
+        self._update_commit_pager()
+
+        def collect() -> tuple[CommitInfo, ...]:
+            seen = {commit.hash for commit in existing}
+            result = list(existing)
+            skip = len(existing)
+            while len(result) < target:
+                want = min(page_size, target - len(result))
+                page = self._service.list_commits(
+                    root, limit=want, skip=skip
+                )
+                for commit in page:
+                    if commit.hash not in seen:
+                        seen.add(commit.hash)
+                        result.append(commit)
+                skip += len(page)
+                if not page or len(page) < want:
+                    break
+            return tuple(result)
+
+        def handle_success(rid: int, commits: tuple[CommitInfo, ...]) -> None:
+            if rid != self._commits_request_id:
+                return
+            self._set_snapshot_loading(False)
+            if self._current_path != root:
+                return
+            self._total_commits = max(self._total_commits, len(commits))
+            restored = self._populate_commits(commits)
+            if not restored:
+                self._commits_table.scrollToTop()
+
+        def handle_failure(rid: int, exc: Exception) -> None:
+            if rid != self._commits_request_id:
+                return
+            self._set_snapshot_loading(False)
+            self._update_commit_pager()
+            QMessageBox.warning(
+                self,
+                "Não foi possível carregar mais commits",
+                str(exc),
+            )
+
+        self._start_background_task(
+            request_id, collect, handle_success, handle_failure
+        )
+
     def _render_commits(self, commits: tuple[CommitInfo, ...]) -> bool:
         # Recarregar (F5/Ctrl+R, preparar, etc.) não perde o lugar:
         # mesmo hash volta a ser a célula atual, com o detalhe se estava aberto.
@@ -2064,13 +2231,27 @@ class MainWindow(QMainWindow):
         max_lanes = max((row.lane_count for row in rows), default=1)
         self._commits_table.setColumnWidth(0, graph_column_width(max_lanes))
         filters_active = self._commit_filters_active()
+        partial = self._total_commits > len(self._all_commits)
         if filters_active:
             self._commits_count_chip.setText(
                 f"{len(commits)} de {len(self._all_commits)}"
             )
+        elif partial:
+            self._commits_count_chip.setText(
+                f"{len(commits)} de {self._total_commits}"
+            )
         else:
             self._commits_count_chip.setText(str(len(commits)))
+        if partial:
+            self._commits_count_chip.setToolTip(
+                "Histórico parcial: "
+                f"{len(self._all_commits)} de {self._total_commits} "
+                "commits carregados; use [ Carregar mais ] no rodapé."
+            )
+        else:
+            self._commits_count_chip.setToolTip("")
         self._clear_filters_button.setVisible(filters_active)
+        self._update_commit_pager()
 
         if not commits:
             self._commits_table.clearContents()

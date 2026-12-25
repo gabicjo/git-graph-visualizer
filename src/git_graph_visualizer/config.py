@@ -12,6 +12,11 @@ from pathlib import Path
 
 MAX_RECENT_REPOSITORIES = 8
 
+# Quantos commits o app carrega por página (configurável no config.json).
+DEFAULT_COMMIT_PAGE_SIZE = 100
+MIN_COMMIT_PAGE_SIZE = 1
+MAX_COMMIT_PAGE_SIZE = 1000
+
 DEFAULT_APP_PRIMARY = "#7D39EB"
 DEFAULT_GRAPH_PRIMARY = "#C6FF33"
 DEFAULT_GRAPH_SECONDARY: tuple[str, ...] = (
@@ -23,6 +28,13 @@ DEFAULT_GRAPH_SECONDARY: tuple[str, ...] = (
 )
 
 _HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def _clean_page_size(value: object) -> int:
+    """Normaliza o tamanho da página de commits para os limites aceitos."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return DEFAULT_COMMIT_PAGE_SIZE
+    return max(MIN_COMMIT_PAGE_SIZE, min(value, MAX_COMMIT_PAGE_SIZE))
 
 
 def _clean_path(value: object) -> str | None:
@@ -43,8 +55,14 @@ class AppConfig:
     last_repository: str | None = None
     recent_repositories: tuple[str, ...] = ()
     editor: str = ""
+    commit_page_size: int = DEFAULT_COMMIT_PAGE_SIZE
 
     def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "commit_page_size",
+            _clean_page_size(self.commit_page_size),
+        )
         object.__setattr__(
             self, "last_repository", _clean_path(self.last_repository)
         )
@@ -143,6 +161,10 @@ def load_config(path: Path | None = None) -> AppConfig:
     editor_raw = raw.get("editor")
     editor = editor_raw.strip() if isinstance(editor_raw, str) else ""
 
+    commit_page_size = _clean_page_size(
+        raw.get("commit_page_size", DEFAULT_COMMIT_PAGE_SIZE)
+    )
+
     recents_raw = raw.get("recent_repositories")
     recent_repositories = (
         tuple(
@@ -161,6 +183,7 @@ def load_config(path: Path | None = None) -> AppConfig:
         last_repository=last_repository,
         recent_repositories=recent_repositories,
         editor=editor,
+        commit_page_size=commit_page_size,
     )
 
 
@@ -175,6 +198,7 @@ def save_config(config: AppConfig, path: Path | None = None) -> None:
         "last_repository": config.last_repository,
         "recent_repositories": list(config.recent_repositories),
         "editor": config.editor,
+        "commit_page_size": config.commit_page_size,
     }
     target.write_text(
         json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
