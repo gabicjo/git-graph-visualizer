@@ -2945,6 +2945,7 @@ class MainWindow(QMainWindow):
         loading = QLabel("Carregando diff…", container)
         loading.setObjectName("Faint")
         layout.addWidget(loading)
+        loading.show()
         self._commit_files_list.setItemWidget(diff_item, container)
         diff_item.setSizeHint(QSize(0, 48))
 
@@ -3018,6 +3019,7 @@ class MainWindow(QMainWindow):
         label.setWordWrap(True)
         if layout is not None:
             layout.addWidget(label)
+        label.show()
         self._sync_diff_item_size(diff_item, container)
 
     def _render_commit_file_diff(
@@ -3066,6 +3068,7 @@ class MainWindow(QMainWindow):
         apply_height()
         if layout is not None:
             layout.addWidget(edit)
+        edit.show()
 
         notice = QLabel("", container)
         notice.setObjectName("Faint")
