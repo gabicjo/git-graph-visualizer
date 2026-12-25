@@ -35,6 +35,7 @@ class SettingsDialog(QDialog):
         self._recent_repositories = config.recent_repositories
         self._editor = config.editor
         self._commit_page_size = config.commit_page_size
+        self._extension_app_defaults = config.extension_app_defaults
         self._secondary_rows: list[dict[str, str]] = []
         self._color_buttons: list[QPushButton] = []
 
@@ -207,4 +208,5 @@ class SettingsDialog(QDialog):
             recent_repositories=self._recent_repositories,
             editor=self._editor,
             commit_page_size=self._commit_page_size,
+            extension_app_defaults=self._extension_app_defaults,
         )

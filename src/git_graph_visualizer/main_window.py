@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import TypeVar
 
@@ -17,6 +18,7 @@ from PySide6.QtCore import (
     QDate,
     QEvent,
     QItemSelection,
+    QMimeDatabase,
     QPoint,
     QSize,
     Qt,
@@ -43,6 +45,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -88,7 +91,15 @@ from .models import (
     FileChange,
     RepositorySnapshot,
 )
-from .opener import OpenError, open_file, open_folder
+from .opener import (
+    OCTET_STREAM_MIME,
+    GraphicalApplication,
+    OpenError,
+    discover_graphical_applications,
+    open_file,
+    open_folder,
+    resolve_graphical_application,
+)
 from .settings_dialog import SettingsDialog
 from .theme import (
     BORDER,
@@ -162,6 +173,133 @@ class CommitsTable(QTableWidget):
                 pos = self.visualRect(index).center()
         handler(pos)
         event.accept()
+
+
+class ApplicationChooserDialog(QDialog):
+    """Accessible modal chooser for one installed graphical application."""
+
+    def __init__(
+        self,
+        applications: list[GraphicalApplication],
+        extension: str | None,
+        notice: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Escolher aplicativo")
+        self.setAccessibleName("Escolher aplicativo para abrir este arquivo")
+        self.setModal(True)
+        self.setMinimumSize(360, 320)
+        self._applications = {
+            application.desktop_id: application
+            for application in applications
+        }
+        layout = QVBoxLayout(self)
+        self._build_application_list(layout, applications, notice)
+        self._build_remember_checkbox(layout, extension)
+        self._build_button_box(layout)
+
+    def _build_application_list(
+        self,
+        layout: QVBoxLayout,
+        applications: list[GraphicalApplication],
+        notice: str,
+    ) -> None:
+        prompt = QLabel("&Selecione um aplicativo para abrir este arquivo:", self)
+        layout.addWidget(prompt)
+        if notice:
+            notice_label = QLabel(notice, self)
+            notice_label.setWordWrap(True)
+            notice_label.setObjectName("Muted")
+            layout.addWidget(notice_label)
+
+        self._application_list = QListWidget(self)
+        self._application_list.setAccessibleName("Aplicativos disponíveis")
+        self._application_list.setAccessibleDescription(
+            "Escolha um aplicativo gráfico instalado"
+        )
+        prompt.setBuddy(self._application_list)
+        self._application_list.setSelectionMode(
+            QListWidget.SelectionMode.SingleSelection
+        )
+        for application in applications:
+            item = QListWidgetItem(application.name, self._application_list)
+            item.setData(Qt.ItemDataRole.UserRole, application.desktop_id)
+        if applications:
+            self._application_list.setCurrentRow(0)
+        self._application_list.itemDoubleClicked.connect(
+            lambda _item: self._accept_selection()
+        )
+        layout.addWidget(self._application_list, stretch=1)
+
+    def _build_remember_checkbox(
+        self,
+        layout: QVBoxLayout,
+        extension: str | None,
+    ) -> None:
+        extension_text = (
+            f"Lembrar esta escolha como padrão para arquivos {extension}"
+            if extension
+            else "Lembrar esta escolha como padrão para esta extensão"
+        )
+        self._remember_checkbox = QCheckBox(extension_text, self)
+        self._remember_checkbox.setAccessibleDescription(
+            "Salvar o aplicativo escolhido para arquivos com esta extensão"
+        )
+        self._remember_checkbox.setEnabled(extension is not None)
+        if extension is None:
+            self._remember_checkbox.setToolTip(
+                "Este arquivo não tem extensão; não é possível salvar um padrão"
+            )
+        layout.addWidget(self._remember_checkbox)
+
+    def _build_button_box(self, layout: QVBoxLayout) -> None:
+        self._button_box = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel,
+            self,
+        )
+        self._open_button = self._button_box.button(
+            QDialogButtonBox.StandardButton.Ok
+        )
+        if self._open_button is not None:
+            self._open_button.setText("Abrir")
+        cancel_button = self._button_box.button(
+            QDialogButtonBox.StandardButton.Cancel
+        )
+        if cancel_button is not None:
+            cancel_button.setText("Cancelar")
+        self._button_box.accepted.connect(self._accept_selection)
+        self._button_box.rejected.connect(self.reject)
+        self._application_list.currentRowChanged.connect(
+            self._update_open_button
+        )
+        self._update_open_button(self._application_list.currentRow())
+        layout.addWidget(self._button_box)
+
+    @property
+    def selected_application(self) -> GraphicalApplication | None:
+        item = self._application_list.currentItem()
+        if item is None:
+            return None
+        desktop_id = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(desktop_id, str):
+            return None
+        return self._applications.get(desktop_id)
+
+    @property
+    def remember_selection(self) -> bool:
+        return self._remember_checkbox.isChecked()
+
+    def _accept_selection(self) -> None:
+        if self.selected_application is not None:
+            self.accept()
+
+    def _update_open_button(self, _row: int) -> None:
+        if self._open_button is not None:
+            self._open_button.setEnabled(
+                self.selected_application is not None
+            )
 
 
 class MainWindow(QMainWindow):
@@ -1712,7 +1850,7 @@ class MainWindow(QMainWindow):
             )
         else:
             open_button.setToolTip(
-                "Abre o arquivo no editor configurado (ou padrão)"
+                "Escolha um aplicativo gráfico instalado para abrir este arquivo"
             )
         open_button.clicked.connect(
             lambda _checked=False, p=path, k=kind: self._open_file_change(p, k)
@@ -1735,17 +1873,87 @@ class MainWindow(QMainWindow):
         if isinstance(change, FileChange):
             self._open_file_change(change.path, change.kind)
 
+    def _choose_file_application(
+        self, target: Path
+    ) -> tuple[GraphicalApplication | None, bool, str | None]:
+        """Resolve a saved default or present the MIME-aware app chooser."""
+        suffix = target.suffix.lower()
+        extension = suffix if len(suffix) > 1 else None
+        if extension is not None:
+            saved_id = self._config.extension_app_defaults.get(extension)
+            if saved_id:
+                saved_application = resolve_graphical_application(saved_id)
+                if saved_application is not None:
+                    return saved_application, False, extension
+
+        mime = QMimeDatabase().mimeTypeForFile(
+            target.name,
+            QMimeDatabase.MatchMode.MatchExtension,
+        )
+        mime_name = mime.name()
+        mime_ancestors = mime.allAncestors()
+        if mime.isDefault() or mime_name == OCTET_STREAM_MIME:
+            applications = discover_graphical_applications(
+                mime_name, mime_ancestors, include_generic=True
+            )
+            notice = (
+                "O tipo deste arquivo é desconhecido. A lista mostra todos "
+                "os aplicativos gráficos instalados."
+            )
+        else:
+            applications = discover_graphical_applications(
+                mime_name, mime_ancestors
+            )
+            notice = ""
+            if not applications:
+                applications = discover_graphical_applications(
+                    mime_name, mime_ancestors, include_generic=True
+                )
+                notice = (
+                    f"Nenhum aplicativo instalado declara suporte a "
+                    f"{mime_name}. A lista mostra todos os aplicativos "
+                    f"gráficos instalados."
+                )
+        if not applications:
+            notice = f"{notice} Nenhum aplicativo gráfico instalado foi encontrado."
+
+        dialog = ApplicationChooserDialog(
+            applications, extension, notice, self
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None, False, extension
+        return (
+            dialog.selected_application,
+            dialog.remember_selection,
+            extension,
+        )
+
     def _open_file_change(self, relative_path: str, kind: ChangeKind) -> None:
-        """Abre o arquivo no editor; removido/ausente abre a pasta."""
+        """Choose or reuse a graphical app; absent files open their folder."""
         if self._snapshot is None:
             return
-        try:
-            open_file(
-                self._snapshot.info.root,
-                relative_path,
-                deleted=kind is ChangeKind.DELETED,
-                editor=self._config.editor,
+        root = self._snapshot.info.root
+        target = root / relative_path
+        if (
+            kind is ChangeKind.DELETED
+            or not target.exists()
+            or (target.is_dir() and not target.is_symlink())
+        ):
+            self._open_change_folder(relative_path)
+            return
+
+        application, remember, extension = self._choose_file_application(target)
+        if application is None:
+            return
+        if remember and extension is not None:
+            defaults = dict(self._config.extension_app_defaults)
+            defaults[extension] = application.desktop_id
+            self._apply_config(
+                replace(self._config, extension_app_defaults=defaults),
+                save=True,
             )
+        try:
+            open_file(root, relative_path, application)
         except OpenError as exc:
             QMessageBox.warning(
                 self, "Não foi possível abrir o arquivo", str(exc)

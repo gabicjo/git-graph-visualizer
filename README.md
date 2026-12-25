@@ -64,17 +64,21 @@ a primeira página).
   o preparar/despreparar pelo `Enter` da lista).
 
 Nas linhas de arquivo, o duplo clique (na lista de arquivos alterados) ou
-`[ Abrir ]` (nas duas listas) abre o arquivo no editor configurado —
-prioridade:
-chave `editor` em `config.json`, depois `$VISUAL`, depois `$EDITOR`, depois
-`xdg-open`. `[ Pasta ]` abre a pasta que contém o arquivo no gerenciador de
-arquivos; arquivos removidos abrem a pasta que os continha. Abrir nunca
-altera o repositório; falhas aparecem como aviso na interface.
+`[ Abrir ]` (nas duas listas) mostra um seletor de aplicativos gráficos
+instalados e compatíveis com o tipo indicado pela extensão do arquivo. A
+escolha pode ser usada uma vez ou salva como padrão para aquela extensão em
+`extension_app_defaults` no `config.json`; arquivos sem extensão não salvam um
+padrão. Se o tipo for desconhecido ou não houver app compatível, o seletor
+explica que está mostrando a lista genérica de aplicativos gráficos. Cancelar
+não abre nada. `[ Pasta ]` abre a pasta que contém o arquivo no gerenciador de
+arquivos; arquivos removidos ou ausentes abrem a pasta que os continha. Abrir
+nunca altera o repositório; falhas aparecem como aviso na interface.
 
 O último repositório aberto é lembrado em
-`~/.config/git-graph-visualizer/config.json` (`last_repository`, junto das
-cores): ao reabrir o app, ele é carregado automaticamente — se a pasta não
-existir mais, o app abre no estado vazio, sem erro, e limpa a entrada. Os
+`~/.config/git-graph-visualizer/config.json` (`last_repository`, cores e
+`extension_app_defaults`): ao reabrir o app, ele é carregado automaticamente —
+se a pasta não existir mais, o app abre no estado vazio, sem erro, e limpa a
+entrada. Os
 repositórios recentes (até 8, do mais recente para o mais antigo) ficam como
 atalhos clicáveis no estado vazio e no menu do botão
 `[ Selecionar pasta… ]`.
@@ -152,8 +156,8 @@ src/git_graph_visualizer/
   git_service.py     # leitura/escrita do Git via subprocess
   graph.py           # algoritmo de lanes do grafo (puro, sem Qt)
   graph_delegate.py  # pintura QPainter das lanes/curvas na tabela
-  config.py          # config.json: cores, último repo/recentes, editor, página
-  opener.py          # abre arquivo no editor e pasta no gerenciador (sem shell)
+  config.py          # config.json: cores, repos, página e apps padrão por extensão
+  opener.py          # descobre apps gráficos e abre arquivos/pastas sem shell
   settings_dialog.py # diálogo de configurações de cores
   workers.py         # tarefas de leitura em segundo plano (QThreadPool)
 ```

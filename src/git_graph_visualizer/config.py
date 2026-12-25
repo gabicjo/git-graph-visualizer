@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import MappingProxyType
+from typing import Mapping
 
 MAX_RECENT_REPOSITORIES = 8
+EXTENSION_APP_DEFAULTS_KEY = "extension_app_defaults"
 
 # Quantos commits o app carrega por página (configurável no config.json).
 DEFAULT_COMMIT_PAGE_SIZE = 100
@@ -52,6 +55,33 @@ def _valid_color(value: object) -> str | None:
     return None
 
 
+def _normalize_extension(value: object) -> str | None:
+    """Normaliza uma extensão para minúsculas e com um ponto inicial."""
+    if not isinstance(value, str):
+        return None
+    extension = value.strip().lower()
+    if not extension:
+        return None
+    normalized = extension if extension.startswith(".") else f".{extension}"
+    if any(character.isspace() or character in "/\\" for character in normalized):
+        return None
+    return normalized
+
+
+def _clean_extension_app_defaults(value: object) -> Mapping[str, str]:
+    """Filtra e normaliza valores válidos do mapeamento por extensão."""
+    if not isinstance(value, Mapping):
+        return MappingProxyType({})
+
+    cleaned: dict[str, str] = {}
+    for raw_extension, raw_app_id in value.items():
+        extension = _normalize_extension(raw_extension)
+        app_id = raw_app_id.strip() if isinstance(raw_app_id, str) else ""
+        if extension is not None and app_id:
+            cleaned[extension] = app_id
+    return MappingProxyType(cleaned)
+
+
 @dataclass(frozen=True)
 class AppConfig:
     """Cores configuráveis, último repositório aberto e recentes."""
@@ -63,6 +93,9 @@ class AppConfig:
     recent_repositories: tuple[str, ...] = ()
     editor: str = ""
     commit_page_size: int = DEFAULT_COMMIT_PAGE_SIZE
+    extension_app_defaults: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     def __post_init__(self) -> None:
         # Mesmas limpezas do load_config, valendo para qualquer construção:
@@ -100,6 +133,11 @@ class AppConfig:
             self,
             "commit_page_size",
             _clean_page_size(self.commit_page_size),
+        )
+        object.__setattr__(
+            self,
+            "extension_app_defaults",
+            _clean_extension_app_defaults(self.extension_app_defaults),
         )
         object.__setattr__(
             self, "last_repository", _clean_path(self.last_repository)
@@ -208,6 +246,10 @@ def load_config(path: Path | None = None) -> AppConfig:
         else ()
     )
 
+    extension_app_defaults = _clean_extension_app_defaults(
+        raw.get(EXTENSION_APP_DEFAULTS_KEY, {})
+    )
+
     return AppConfig(
         app_primary=app_primary,
         graph_primary=graph_primary,
@@ -216,6 +258,7 @@ def load_config(path: Path | None = None) -> AppConfig:
         recent_repositories=recent_repositories,
         editor=editor,
         commit_page_size=commit_page_size,
+        extension_app_defaults=extension_app_defaults,
     )
 
 
@@ -231,6 +274,7 @@ def save_config(config: AppConfig, path: Path | None = None) -> None:
         "recent_repositories": list(config.recent_repositories),
         "editor": config.editor,
         "commit_page_size": config.commit_page_size,
+        EXTENSION_APP_DEFAULTS_KEY: dict(config.extension_app_defaults),
     }
     target.write_text(
         json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
