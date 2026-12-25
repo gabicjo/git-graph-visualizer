@@ -146,8 +146,17 @@ def layout_graph(
 
         outgoing: list[int] = []
         if commit.parents:
-            lanes[lane] = commit.parents[0]
+            # Pai fora do conjunto (corte de limite ou filtro ativo) não
+            # abre lane: a lane termina aqui, sem linha órfã para baixo.
+            first_parent = commit.parents[0]
+            if first_parent in by_hash:
+                lanes[lane] = first_parent
+            else:
+                lanes[lane] = None
+                lane_labels[lane] = None
             for parent in commit.parents[1:]:
+                if parent not in by_hash:
+                    continue
                 target = _lane_awaiting(lanes, parent)
                 if target is None:
                     # Lane nova para o pai extra: rótulo vem da ref dele.
