@@ -172,7 +172,6 @@ class MainWindow(QMainWindow):
         self._detail_commit_hash = ""
         self._diff_expanded: dict[CommitFileChange, QListWidgetItem] = {}
         self._change_items: dict[CommitFileChange, QListWidgetItem] = {}
-        self._file_diff_request_seq = 0
         self._file_diff_generation = 0
         self._active_task_signals: set[TaskSignals] = set()
 
@@ -718,9 +717,6 @@ class MainWindow(QMainWindow):
         self._commit_files_list.installEventFilter(self)
         self._commit_files_list.currentItemChanged.connect(
             self._on_commit_files_current_item_changed
-        )
-        self._commit_files_list.itemDoubleClicked.connect(
-            self._on_commit_file_double_clicked
         )
 
         self._detail_empty_label = QLabel("", panel)
@@ -1288,11 +1284,6 @@ class MainWindow(QMainWindow):
     def _on_status_item_double_clicked(self, item: QListWidgetItem) -> None:
         change = item.data(Qt.ItemDataRole.UserRole)
         if isinstance(change, FileChange):
-            self._open_file_change(change.path, change.kind)
-
-    def _on_commit_file_double_clicked(self, item: QListWidgetItem) -> None:
-        change = item.data(Qt.ItemDataRole.UserRole)
-        if isinstance(change, CommitFileChange):
             self._open_file_change(change.path, change.kind)
 
     def _open_file_change(self, relative_path: str, kind: ChangeKind) -> None:
@@ -2660,7 +2651,6 @@ class MainWindow(QMainWindow):
         root = self._snapshot.info.root
         self._detail_request_id += 1
         request_id = self._detail_request_id
-        self._detail_commit_hash = commit.hash
         self._set_commit_detail_open(True)
 
         self._detail_subject_label.setText(commit.subject)
@@ -2800,7 +2790,7 @@ class MainWindow(QMainWindow):
         )
         item.setToolTip(
             f"{change.display_path}\n{lines_tooltip}\n"
-            "Clique para expandir/recolher o diff"
+            "Clique para expandir/recolher o diff; Enter abre o arquivo"
         )
         item.setData(Qt.ItemDataRole.UserRole, change)
         self._commit_files_list.addItem(item)
@@ -2841,9 +2831,8 @@ class MainWindow(QMainWindow):
                 f"color: {KIND_TEXT_COLORS[ChangeKind.MODIFIED]};"
             )
 
-        for clickable in (row, chevron, badge, path_label):
-            clickable._diff_change = change  # type: ignore[attr-defined]
-            clickable.installEventFilter(self)
+        row._diff_change = change  # type: ignore[attr-defined]
+        row.installEventFilter(self)
 
         layout.addWidget(chevron)
         layout.addWidget(badge)
@@ -2896,8 +2885,6 @@ class MainWindow(QMainWindow):
 
     def _update_commit_files_list_height(self) -> None:
         """A lista cresce quando algum diff está aberto; senão fica compacta."""
-        if not hasattr(self, "_commit_files_list"):
-            return
         self._commit_files_list.setMaximumHeight(
             DIFF_VIEW_MAX_HEIGHT
             if self._diff_expanded
@@ -2966,8 +2953,6 @@ class MainWindow(QMainWindow):
         self._update_commit_files_list_height()
         self._commit_files_list.scrollToItem(item)
 
-        self._file_diff_request_seq += 1
-        request_id = self._file_diff_request_seq
         generation = self._file_diff_generation
 
         def still_current() -> bool:
@@ -2993,7 +2978,7 @@ class MainWindow(QMainWindow):
                 )
 
         self._start_background_task(
-            request_id,
+            generation,
             lambda: self._service.commit_file_diff(root, commit_hash, change),
             handle_success,
             handle_failure,
@@ -3035,15 +3020,6 @@ class MainWindow(QMainWindow):
             layout.addWidget(label)
         self._sync_diff_item_size(diff_item, container)
 
-    @staticmethod
-    def _diff_is_binary(change: CommitFileChange, text: str) -> bool:
-        if change.is_binary:
-            return True
-        for line in text.splitlines():
-            if line.startswith("Binary files ") or line == "GIT binary patch":
-                return True
-        return False
-
     def _render_commit_file_diff(
         self,
         change: CommitFileChange,
@@ -3052,7 +3028,7 @@ class MainWindow(QMainWindow):
         text: str,
     ) -> None:
         """Desenha o diff unificado em linhas coloridas, com corte seguro."""
-        if self._diff_is_binary(change, text):
+        if change.is_binary:
             self._show_commit_file_diff_message(
                 container, diff_item, "binário — sem diff de texto"
             )
@@ -3080,13 +3056,13 @@ class MainWindow(QMainWindow):
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
         line_height = edit.fontMetrics().lineSpacing()
-        state = {"shown": min(len(lines), MAX_DIFF_LINES)}
+        shown = min(len(lines), MAX_DIFF_LINES)
 
         def apply_height() -> None:
-            visible = max(3, min(state["shown"], DIFF_VISIBLE_LINES))
+            visible = max(3, min(shown, DIFF_VISIBLE_LINES))
             edit.setFixedHeight(visible * line_height + 18)
 
-        self._fill_diff_document(edit, lines, state["shown"])
+        self._fill_diff_document(edit, lines, shown)
         apply_height()
         if layout is not None:
             layout.addWidget(edit)
@@ -3099,25 +3075,21 @@ class MainWindow(QMainWindow):
         more_button.setCursor(Qt.CursorShape.PointingHandCursor)
 
         def update_truncation_labels() -> None:
-            remaining = len(lines) - state["shown"]
-            if remaining > 0:
+            remaining = len(lines) - shown
+            truncated = remaining > 0
+            if truncated:
                 extra = min(MAX_DIFF_LINES, remaining)
                 notice.setText(
-                    f"Diff grande: mostrando {state['shown']} de "
-                    f"{len(lines)} linhas."
+                    f"Diff grande: mostrando {shown} de {len(lines)} linhas."
                 )
                 more_button.setText(f"[ Mostrar mais ] (+{extra})")
-                notice.setVisible(True)
-                more_button.setVisible(True)
-            else:
-                notice.setVisible(False)
-                more_button.setVisible(False)
+            notice.setVisible(truncated)
+            more_button.setVisible(truncated)
 
         def show_more(_checked: bool = False) -> None:
-            state["shown"] = min(
-                len(lines), state["shown"] + MAX_DIFF_LINES
-            )
-            self._fill_diff_document(edit, lines, state["shown"])
+            nonlocal shown
+            shown = min(len(lines), shown + MAX_DIFF_LINES)
+            self._fill_diff_document(edit, lines, shown)
             apply_height()
             update_truncation_labels()
             self._sync_diff_item_size(diff_item, container)

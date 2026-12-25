@@ -52,14 +52,15 @@ a primeira página).
   coluna atual.
 - Na lista de arquivos alterados, as setas navegam e `Enter` alterna
   preparar/despreparar a linha; no detalhe do commit, `Enter` abre o
-  arquivo da linha.
+  arquivo da linha e um clique expande ou recolhe o diff.
 - `Tab` percorre os controles na ordem visual da tela, com foco
   visível neles. Nenhum atalho envia commit, faz checkout ou remove
   branch: a escrita continua só nas ações explícitas de sempre (mais
   o preparar/despreparar pelo `Enter` da lista).
 
-Nas linhas de arquivo (arquivos alterados e detalhe do commit), o duplo
-clique ou `[ Abrir ]` abre o arquivo no editor configurado — prioridade:
+Nas linhas de arquivo, o duplo clique (na lista de arquivos alterados) ou
+`[ Abrir ]` (nas duas listas) abre o arquivo no editor configurado —
+prioridade:
 chave `editor` em `config.json`, depois `$VISUAL`, depois `$EDITOR`, depois
 `xdg-open`. `[ Pasta ]` abre a pasta que contém o arquivo no gerenciador de
 arquivos; arquivos removidos abrem a pasta que os continha. Abrir nunca
