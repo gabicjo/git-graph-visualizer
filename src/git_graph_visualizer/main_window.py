@@ -2911,6 +2911,7 @@ class MainWindow(QMainWindow):
         # Fechar invalida um diff ainda em voo: o resultado tardio
         # não pode reabrir nem repovoar o painel.
         self._detail_request_id += 1
+        self._detail_commit_hash = ""
         self._closing_commit_detail = True
         try:
             self._set_commit_detail_open(False)
