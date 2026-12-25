@@ -22,9 +22,6 @@ BORDER = "#26262C"
 TEXT = "#EDEDEF"
 TEXT_MUTED = "#9B9BA4"
 TEXT_FAINT = "#6E6E78"
-# Valores padrão do acento (usados se nenhuma configuração for dada).
-ACCENT = "#7D39EB"
-ACCENT_HOVER = "#8F56F0"
 # Texto sobre o fundo translúcido do acento (cor pura é escura demais).
 ACCENT_TEXT = "#C2A3F5"
 
