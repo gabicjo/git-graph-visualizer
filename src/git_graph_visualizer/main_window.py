@@ -2977,6 +2977,8 @@ class MainWindow(QMainWindow):
         root = self._snapshot.info.root
         self._detail_request_id += 1
         request_id = self._detail_request_id
+        # Até o diff chegar, o painel não é mais do commit anterior.
+        self._detail_commit_hash = ""
         self._set_commit_detail_open(True)
 
         self._detail_subject_label.setText(commit.subject)
@@ -3024,6 +3026,7 @@ class MainWindow(QMainWindow):
         self, commit: CommitInfo, exc: Exception
     ) -> None:
         """Erro de leitura do diff dentro do próprio painel."""
+        self._detail_commit_hash = ""
         self._detail_branch_label.setVisible(False)
         self._detail_subject_label.setText("Diff indisponível")
         self._detail_subject_label.setToolTip("")
