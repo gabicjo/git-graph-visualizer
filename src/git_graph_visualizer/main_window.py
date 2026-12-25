@@ -23,12 +23,14 @@ from PySide6.QtCore import (
     QThreadPool,
 )
 from PySide6.QtGui import (
+    QAction,
     QColor,
     QContextMenuEvent,
     QFont,
     QKeyEvent,
     QKeySequence,
     QMouseEvent,
+    QResizeEvent,
     QShortcut,
     QTextBlockFormat,
     QTextCharFormat,
@@ -36,6 +38,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QDateEdit,
@@ -59,6 +62,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -104,6 +108,7 @@ _T = TypeVar("_T")
 # Limite de segurança para [ Carregar tudo ]: evita travar a interface
 # (e o desenho do grafo) em repositórios gigantes.
 MAX_LOAD_ALL_COMMITS = 5000
+HEADER_BREAKPOINT = 600
 
 # Diff de arquivo: quantas linhas renderizar de cada vez e altura
 # (px) do visualizador e da lista de arquivos do detalhe.
@@ -212,7 +217,7 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("Git Graph Visualizer")
         self.resize(1000, 900)
-        self.setMinimumSize(760, 600)
+        self.setMinimumSize(360, 560)
         self.setStyleSheet(stylesheet(self._config))
 
         central = QWidget(self)
@@ -223,7 +228,7 @@ class MainWindow(QMainWindow):
         root_layout.setContentsMargins(20, 18, 20, 20)
         root_layout.setSpacing(16)
 
-        root_layout.addLayout(self._build_header())
+        root_layout.addWidget(self._build_header())
         root_layout.addWidget(self._build_empty_state(), stretch=1)
 
         # Rolagem externa: a janela pode encolher abaixo da altura
@@ -249,33 +254,74 @@ class MainWindow(QMainWindow):
         self._apply_tab_order()
         self._restore_last_repository()
 
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "_header_layout"):
+            self._update_header_layout(event.size().width())
+
     # ------------------------------------------------------------------
     # Construção da interface
     # ------------------------------------------------------------------
-    def _build_header(self) -> QHBoxLayout:
-        layout = QHBoxLayout()
+    def _build_header(self) -> QWidget:
+        header = QWidget(self)
+        header.setObjectName("MainHeader")
+        self._header = header
+        layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, header)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
+        self._header_layout = layout
 
-        self._repo_name_label = QLabel("Nenhum repositório", self)
+        identity = QWidget(header)
+        identity.setObjectName("RepositoryIdentity")
+        identity_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, identity)
+        identity_layout.setContentsMargins(0, 0, 0, 0)
+        identity_layout.setSpacing(8)
+        self._identity_layout = identity_layout
+
+        self._repo_name_label = QLabel("Nenhum repositório", identity)
         self._repo_name_label.setObjectName("RepoName")
-
-        self._branch_button = QPushButton("", self)
-        self._branch_button.setObjectName("BranchPill")
-        self._branch_button.setCursor(
-            Qt.CursorShape.PointingHandCursor
+        self._repo_name_label.setWordWrap(True)
+        self._repo_name_label.setMinimumWidth(0)
+        self._repo_name_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
-        self._branch_button.setVisible(False)
-        self._branch_button.clicked.connect(self._show_branch_popup)
 
-        self._sync_badge = QLabel("", self)
+        self._branch_info = QWidget(identity)
+        branch_layout = QHBoxLayout(self._branch_info)
+        branch_layout.setContentsMargins(0, 0, 0, 0)
+        branch_layout.setSpacing(4)
+        self._branch_label = QLabel("", self._branch_info)
+        self._branch_label.setObjectName("BranchName")
+        self._branch_label.setWordWrap(True)
+        self._branch_label.setMinimumWidth(0)
+        self._branch_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self._branch_button = QPushButton("▾", self._branch_info)
+        self._branch_button.setObjectName("BranchPill")
+        self._branch_button.setAccessibleName("Select branch")
+        self._branch_button.setToolTip("Select another branch")
+        self._branch_button.setMinimumWidth(0)
+        self._branch_button.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        )
+        self._branch_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._branch_button.clicked.connect(self._show_branch_popup)
+        branch_layout.addWidget(self._branch_label, stretch=1)
+        branch_layout.addWidget(self._branch_button)
+        self._branch_info.setVisible(False)
+
+        self._sync_badge = QLabel("", identity)
         self._sync_badge.setObjectName("SyncBadge")
         self._sync_badge.setAccessibleName("Estado de sincronização do upstream")
         self._sync_badge.setVisible(False)
 
-        # Indicador discreto de carregamento: a janela segue
-        # interativa (sem cursor de espera) enquanto o Git lê em
-        # segundo plano.
-        self._loading_bar = QProgressBar(self)
+        identity_layout.addWidget(self._repo_name_label, stretch=1)
+        identity_layout.addWidget(self._branch_info)
+        identity_layout.addWidget(self._sync_badge)
+
+        # Keep the header indicator unobtrusive while background Git reads run.
+        self._loading_bar = QProgressBar(header)
         self._loading_bar.setObjectName("LoadingBar")
         self._loading_bar.setRange(0, 0)
         self._loading_bar.setFixedSize(110, 8)
@@ -285,45 +331,79 @@ class MainWindow(QMainWindow):
         self._loading_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._loading_bar.setVisible(False)
 
-        self._refresh_button = QPushButton("[ ↻ Atualizar ]", self)
-        self._refresh_button.setToolTip(
+        self._actions_menu = QMenu(self)
+        self._folder_menu = self._actions_menu.addMenu("Folder")
+        self._refresh_action = QAction("Refresh", self)
+        self._refresh_action.setToolTip(
             "Recarrega status e commits (F5 ou Ctrl+R) e mantém "
             "a mesma quantidade de commits já carregada"
         )
-        self._refresh_button.setEnabled(False)
-        self._refresh_button.clicked.connect(self._refresh_repository)
-
-        self._pull_button = QPushButton("[ ↓ Puxar ]", self)
-        self._pull_button.setToolTip(
+        self._refresh_action.setEnabled(False)
+        self._refresh_action.triggered.connect(self._refresh_repository)
+        self._pull_action = QAction("Pull", self)
+        self._pull_action.setToolTip(
             "Prevê e confirma git pull --ff-only para o upstream da branch atual"
         )
-        self._pull_button.setEnabled(False)
-        self._pull_button.clicked.connect(self._request_pull)
-
-        self._settings_button = QPushButton("[ ⚙ Configurações ]", self)
-        self._settings_button.setToolTip(
+        self._pull_action.setEnabled(False)
+        self._pull_action.triggered.connect(self._request_pull)
+        self._settings_action = QAction("Settings", self)
+        self._settings_action.setToolTip(
             "Muda as cores do aplicativo e do grafo (Ctrl+,)"
         )
-        self._settings_button.clicked.connect(self._open_settings)
+        self._settings_action.triggered.connect(self._open_settings)
+        self._actions_menu.addAction(self._refresh_action)
+        self._actions_menu.addAction(self._pull_action)
+        self._actions_menu.addAction(self._settings_action)
 
-        self._select_button = QPushButton("[ Selecionar pasta… ]", self)
-        self._select_button.setObjectName("PrimaryButton")
-        self._select_button.setToolTip(
-            "Selecionar pasta de um repositório Git (Ctrl+O)"
+        self._menu_button = QToolButton(header)
+        self._menu_button.setObjectName("HeaderMenuButton")
+        self._menu_button.setText("☰")
+        self._menu_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextOnly
         )
-        self._select_menu = QMenu(self._select_button)
-        self._select_button.clicked.connect(self._on_select_button_clicked)
+        self._menu_button.setAccessibleName("Open actions menu")
+        self._menu_button.setAccessibleDescription(
+            "Folder, Refresh, Pull, and Settings"
+        )
+        self._menu_button.setToolTip("Open actions menu")
+        self._menu_button.setMinimumSize(44, 44)
+        self._menu_button.setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup
+        )
+        self._menu_button.setMenu(self._actions_menu)
 
-        layout.addWidget(self._repo_name_label)
-        layout.addWidget(self._branch_button)
-        layout.addWidget(self._sync_badge)
-        layout.addStretch(1)
-        layout.addWidget(self._loading_bar)
-        layout.addWidget(self._pull_button)
-        layout.addWidget(self._refresh_button)
-        layout.addWidget(self._settings_button)
-        layout.addWidget(self._select_button)
-        return layout
+        actions = QWidget(header)
+        action_layout = QHBoxLayout(actions)
+        action_layout.setContentsMargins(0, 0, 0, 0)
+        action_layout.setSpacing(10)
+        action_layout.addStretch(1)
+        action_layout.addWidget(self._loading_bar)
+        action_layout.addWidget(self._menu_button)
+
+        layout.addWidget(identity, stretch=1)
+        layout.addWidget(actions)
+        self._refresh_folder_menu()
+        self._update_header_layout(self.width())
+        return header
+
+    def _update_header_layout(self, width: int) -> None:
+        """Reflow repository identity before the header gets constrained."""
+        narrow = width < HEADER_BREAKPOINT
+        direction = (
+            QBoxLayout.Direction.TopToBottom
+            if narrow
+            else QBoxLayout.Direction.LeftToRight
+        )
+        identity_direction = (
+            QBoxLayout.Direction.TopToBottom
+            if narrow
+            else QBoxLayout.Direction.LeftToRight
+        )
+        if self._header_layout.direction() != direction:
+            self._header_layout.setDirection(direction)
+        if self._identity_layout.direction() != identity_direction:
+            self._identity_layout.setDirection(identity_direction)
+        self._header_narrow = narrow
 
     def _build_empty_state(self) -> QFrame:
         card = QFrame(self)
@@ -453,7 +533,7 @@ class MainWindow(QMainWindow):
         return card
 
     def _build_commit_composer(self, parent: QWidget) -> QFrame:
-        """Caixa de mensagem + [ Enviar ] + dica do que será enviado."""
+        """Caixa de mensagem + [ Commit ] + dica do que será enviado."""
         wrapper = QFrame(parent)
         wrapper.setObjectName("CommitComposer")
         layout = QVBoxLayout(wrapper)
@@ -472,7 +552,7 @@ class MainWindow(QMainWindow):
             self._on_commit_message_changed
         )
 
-        self._send_button = QPushButton("[ Enviar ]", wrapper)
+        self._send_button = QPushButton("[ Commit ]", wrapper)
         self._send_button.setObjectName("PrimaryButton")
         # Enter/Espaço em outros controles nunca confirma o envio por aqui.
         self._send_button.setAutoDefault(False)
@@ -731,7 +811,7 @@ class MainWindow(QMainWindow):
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
         self._detail_revert_button = QPushButton(
-            "[ Reverter este commit… ]", panel
+            "[ Revert this commit… ]", panel
         )
         self._detail_revert_button.setAutoDefault(False)
         self._detail_revert_button.setToolTip(
@@ -810,10 +890,7 @@ class MainWindow(QMainWindow):
                 chain.append(widget)
 
         add(getattr(self, "_branch_button", None))
-        add(getattr(self, "_pull_button", None))
-        add(getattr(self, "_refresh_button", None))
-        add(getattr(self, "_settings_button", None))
-        add(getattr(self, "_select_button", None))
+        add(getattr(self, "_menu_button", None))
         add(getattr(self, "_empty_select_button", None))
         for button in getattr(self, "_recent_buttons", []):
             add(button)
@@ -841,18 +918,6 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Ações
     # ------------------------------------------------------------------
-    def _on_select_button_clicked(self) -> None:
-        """Clique no [ Selecionar pasta… ] respeitando o menu de recentes.
-
-        Com o menu anexado o Qt já o exibe ao pressionar o botão e
-        mesmo assim emite ``clicked`` no soltar; abrir o diálogo aqui
-        fecharia o menu antes de o usuário escolher um recente. Sem
-        menu (nenhum recente), o clique abre o diálogo direto.
-        """
-        if self._select_button.menu() is not None:
-            return
-        self._select_repository()
-
     def _select_repository(self) -> None:
         start = str(self._current_path or Path.home())
         selected = QFileDialog.getExistingDirectory(
@@ -948,14 +1013,14 @@ class MainWindow(QMainWindow):
         root = self._snapshot.info.root
         preview_request = getattr(self, "_pull_preview_request_id", 0) + 1
         self._pull_preview_request_id = preview_request
-        self._pull_button.setEnabled(False)
+        self._pull_action.setEnabled(False)
 
         def handle_preview_success(
             rid: int, result: object
         ) -> None:
             if rid != self._pull_preview_request_id:
                 return
-            self._update_pull_button_state()
+            self._update_pull_action_state()
             if not isinstance(result, tuple) or len(result) != 4:
                 QMessageBox.critical(
                     self,
@@ -993,7 +1058,7 @@ class MainWindow(QMainWindow):
         def handle_preview_failure(rid: int, exc: Exception) -> None:
             if rid != self._pull_preview_request_id:
                 return
-            self._update_pull_button_state()
+            self._update_pull_action_state()
             QMessageBox.critical(
                 self,
                 "Não foi possível prever o pull",
@@ -1007,9 +1072,9 @@ class MainWindow(QMainWindow):
             handle_preview_failure,
         )
 
-    def _update_pull_button_state(self) -> None:
+    def _update_pull_action_state(self) -> None:
         """Mantém o botão Pull coerente com snapshot e loading."""
-        self._pull_button.setEnabled(
+        self._pull_action.setEnabled(
             not self._snapshot_loading
             and self._snapshot is not None
             and self._snapshot.info.branch is not None
@@ -1018,7 +1083,7 @@ class MainWindow(QMainWindow):
 
     def _execute_pull(self, root: Path, branch: str, upstream: str) -> None:
         """Executa o pull em segundo plano e sempre recarrega o snapshot."""
-        self._pull_button.setEnabled(False)
+        self._pull_action.setEnabled(False)
         pull_request = getattr(self, "_pull_request_id", 0) + 1
         self._pull_request_id = pull_request
 
@@ -1126,9 +1191,9 @@ class MainWindow(QMainWindow):
         )
 
     def _refresh_repository_shortcuts(self) -> None:
-        """Atualiza atalhos de recentes (estado vazio e menu do botão)."""
+        """Refresh recent-repository shortcuts and the Folder menu."""
         self._refresh_recent_repository_buttons()
-        self._refresh_select_menu()
+        self._refresh_folder_menu()
 
     def _refresh_recent_repository_buttons(self) -> None:
         """Recria os botões de recentes do estado vazio."""
@@ -1167,31 +1232,31 @@ class MainWindow(QMainWindow):
             self._recent_buttons.append(button)
         self._apply_tab_order()
 
-    def _refresh_select_menu(self) -> None:
-        """Menu do [ Selecionar pasta… ]: diálogo + recentes, se houver."""
-        menu = self._select_menu
-        menu.clear()
-        menu.addAction("Selecionar pasta…").triggered.connect(
-            lambda _checked=False: self._select_repository()
+    def _refresh_folder_menu(self) -> None:
+        """Rebuild folder selection and recent-repository menu actions."""
+        self._folder_menu.clear()
+        self._select_folder_action = self._folder_menu.addAction(
+            "Select folder…"
         )
-        recents = self._config.recent_repositories
-        if recents:
-            menu.addSeparator()
-            menu.addAction("Recentes").setEnabled(False)
-            for path_text in recents:
-                action = menu.addAction(path_text)
-                action.setToolTip(path_text)
-                action.triggered.connect(
-                    lambda _checked=False, p=Path(path_text): (
-                        self._open_recent_repository(p)
-                    )
-                )
-        # Sem recentes, o botão mantém o clique direto no diálogo.
-        self._select_button.setMenu(menu if recents else None)
-        self._select_button.setToolTip(
+        self._select_folder_action.setToolTip(
             "Selecionar pasta de um repositório Git (Ctrl+O)"
-            + ("\nor abrir um dos recentes" if recents else "")
         )
+        self._select_folder_action.triggered.connect(self._select_repository)
+
+        recents = self._config.recent_repositories
+        if not recents:
+            return
+        self._folder_menu.addSeparator()
+        recent_heading = self._folder_menu.addAction("Recent repositories")
+        recent_heading.setEnabled(False)
+        for path_text in recents:
+            action = self._folder_menu.addAction(path_text)
+            action.setToolTip(path_text)
+            action.triggered.connect(
+                lambda _checked=False, p=Path(path_text): (
+                    self._open_recent_repository(p)
+                )
+            )
 
     def _open_settings(self) -> None:
         """Abre o diálogo de cores e aplica/salva o resultado."""
@@ -1265,13 +1330,13 @@ class MainWindow(QMainWindow):
         self._loading_bar.setVisible(loading)
         self._content.setEnabled(not loading)
         self._branch_button.setEnabled(not loading)
-        self._pull_button.setEnabled(
+        self._pull_action.setEnabled(
             not loading
             and self._snapshot is not None
             and self._snapshot.info.branch is not None
             and self._snapshot.info.upstream is not None
         )
-        self._refresh_button.setEnabled(self._current_path is not None)
+        self._refresh_action.setEnabled(self._current_path is not None)
 
     def _load_repository(
         self,
@@ -1359,24 +1424,32 @@ class MainWindow(QMainWindow):
         self._disarm_commit_confirmation()
         self._current_path = snapshot.info.root
         self._repo_name_label.setText(snapshot.info.name)
-        self._branch_button.setText(f"{snapshot.info.branch_label} ▾")
-        self._branch_button.setVisible(True)
+        self._repo_name_label.setToolTip(str(snapshot.info.root))
+        self._branch_label.setText(snapshot.info.branch_label)
+        self._branch_label.setToolTip(snapshot.info.branch_label)
+        self._branch_info.setVisible(True)
         if snapshot.info.branch:
+            self._branch_button.setAccessibleName(
+                f"Select branch; current branch: {snapshot.info.branch}"
+            )
             self._branch_button.setToolTip(
                 f"Branch atual: {snapshot.info.branch}\n"
                 "Clique para selecionar outra branch (Esc fecha o popup)"
             )
         else:
+            self._branch_button.setAccessibleName(
+                f"Select branch; current ref: {snapshot.info.branch_label}"
+            )
             self._branch_button.setToolTip(
                 "HEAD destacado — clique para selecionar uma branch"
             )
         self._update_sync_badge(snapshot.info.upstream, snapshot.info.ahead, snapshot.info.behind)
-        self._pull_button.setEnabled(
+        self._pull_action.setEnabled(
             not self._snapshot_loading
             and snapshot.info.branch is not None
             and snapshot.info.upstream is not None
         )
-        self._refresh_button.setEnabled(True)
+        self._refresh_action.setEnabled(True)
         self._empty_state.setVisible(False)
         self._content.setVisible(True)
         self._content_scroll.setVisible(True)
@@ -1665,7 +1738,7 @@ class MainWindow(QMainWindow):
         self._load_repository(root)
 
     # ------------------------------------------------------------------
-    # Envio do commit (caixa de mensagem + [ Enviar ], em dois passos)
+    # Envio do commit (caixa de mensagem + [ Commit ], em dois passos)
     # ------------------------------------------------------------------
     def _staged_changes(self) -> tuple[FileChange, ...]:
         if self._snapshot is None:
@@ -1690,7 +1763,7 @@ class MainWindow(QMainWindow):
         )
 
     def _update_commit_hint(self) -> None:
-        """Dica padrão conforme preparados/total e estado do [ Enviar ]."""
+        """Dica padrão conforme preparados/total e estado do [ Commit ]."""
         if self._snapshot is None:
             self._send_button.setEnabled(False)
             self._show_commit_hint(
@@ -1715,20 +1788,20 @@ class MainWindow(QMainWindow):
                 else "arquivos preparados"
             )
             self._show_commit_hint(
-                f"{len(staged)} {noun} — [ Enviar ] comita só eles "
+                f"{len(staged)} {noun} — [ Commit ] comita só eles "
                 f"(branch: {desc})."
             )
         else:
             noun = "alteração" if len(changes) == 1 else "alterações"
             self._show_commit_hint(
-                f"Nenhum arquivo preparado — [ Enviar ] faz git add . "
+                f"Nenhum arquivo preparado — [ Commit ] faz git add . "
                 f"e comita {'a' if len(changes) == 1 else 'as'} "
                 f"{len(changes)} {noun} (branch: {desc})."
             )
 
     def _disarm_commit_confirmation(self) -> None:
         self._commit_armed = False
-        self._send_button.setText("[ Enviar ]")
+        self._send_button.setText("[ Commit ]")
         self._update_commit_hint()
 
     def _on_commit_message_changed(self, _text: str) -> None:
@@ -1743,12 +1816,12 @@ class MainWindow(QMainWindow):
         message = self._commit_message_edit.text().strip()
         if not self._snapshot.changes:
             self._commit_armed = False
-            self._send_button.setText("[ Enviar ]")
+            self._send_button.setText("[ Commit ]")
             self._show_commit_hint("Nada para enviar: nenhuma alteração.")
             return
         if not message:
             self._commit_armed = False
-            self._send_button.setText("[ Enviar ]")
+            self._send_button.setText("[ Commit ]")
             self._show_commit_hint(
                 "Digite a mensagem do commit antes de enviar.",
                 self._accent_text,
@@ -2931,7 +3004,7 @@ class MainWindow(QMainWindow):
             lambda _checked=False: self._checkout_commit_flow(commit)
         )
         menu.addSeparator()
-        revert = menu.addAction("Reverter este commit…")
+        revert = menu.addAction("Revert this commit…")
         revert.setEnabled(has_hash)
         revert.setToolTip(
             "Cria um commit novo que desfaz este commit (git revert)"
