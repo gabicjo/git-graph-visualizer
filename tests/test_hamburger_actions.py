@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from git_graph_visualizer import main_window
@@ -170,33 +169,20 @@ def test_settings_action_opens_existing_settings_dialog(
 
 
 def test_git_action_labels_remain_english(
-    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+    qapp: QApplication,
 ) -> None:
-    # Arrange - capture the commit context menu while keeping its dialog nonblocking.
+    # Arrange - construct the context menu without opening its modal event loop.
     del qapp
     window = _window()
-    window._commits_table.setRowCount(1)
-    window._commits = (  # type: ignore[assignment]
-        SimpleNamespace(hash="abc123", subject="subject"),
-    )
-    window.show()
-    QApplication.processEvents()
-    menus: list[main_window.QMenu] = []
-    monkeypatch.setattr(
-        main_window.QMenu,
-        "exec",
-        lambda menu, *_args: menus.append(menu),
-    )
+    commit = SimpleNamespace(hash="abc123", subject="subject")
 
-    # Act - build the commit context menu for its sole row.
-    index = window._commits_table.model().index(0, 0)
-    position = window._commits_table.visualRect(index).center()
-    window._show_commit_context_menu(position)
+    # Act - build actions for a commit without displaying the menu.
+    menu = window._build_commit_context_menu(commit)
 
     # Assert - the existing Git operations have English action labels.
     assert window._send_button.text() == "[ Commit ]"
     assert window._detail_revert_button.text() == "[ Revert this commit… ]"
-    assert [action.text() for action in menus[0].actions() if action.isEnabled()][-1] == (
+    assert [action.text() for action in menu.actions() if action.isEnabled()][-1] == (
         "Revert this commit…"
     )
     assert not any(action.text() == "Push" for action in window._actions_menu.actions())

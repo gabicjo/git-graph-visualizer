@@ -2970,9 +2970,12 @@ class MainWindow(QMainWindow):
         self._commits_table.setCurrentCell(
             row_index, current_column if current_column >= 0 else 1
         )
-        commit = self._commits[row_index]
-        has_hash = bool(commit.hash.strip())
+        menu = self._build_commit_context_menu(self._commits[row_index])
+        menu.exec(self._commits_table.viewport().mapToGlobal(pos))
 
+    def _build_commit_context_menu(self, commit: CommitInfo) -> QMenu:
+        """Build a commit menu independently from its modal display."""
+        has_hash = bool(commit.hash.strip())
         menu = QMenu(self._commits_table)
         copy_hash = menu.addAction("Copiar hash")
         copy_hash.setEnabled(has_hash)
@@ -2994,9 +2997,7 @@ class MainWindow(QMainWindow):
         )
         create_branch.setEnabled(has_hash)
         create_branch.triggered.connect(
-            lambda _checked=False: self._create_branch_at_commit_flow(
-                commit
-            )
+            lambda _checked=False: self._create_branch_at_commit_flow(commit)
         )
         checkout = menu.addAction("Mudar para este commit…")
         checkout.setEnabled(has_hash)
@@ -3017,7 +3018,7 @@ class MainWindow(QMainWindow):
             create_branch.setToolTip("Commit sem hash carregado")
             checkout.setToolTip("Commit sem hash carregado")
             revert.setToolTip("Commit sem hash carregado")
-        menu.exec(self._commits_table.viewport().mapToGlobal(pos))
+        return menu
 
     def _copy_commit_text(self, text: str, label: str) -> None:
         """Copia ``text`` e mostra o resultado na dica do compositor."""
