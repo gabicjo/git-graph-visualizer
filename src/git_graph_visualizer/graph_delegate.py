@@ -104,7 +104,7 @@ class GraphDelegate(QStyledItemDelegate):
 
         row = self._rows[index.row()]
         rect = option.rect
-        background = self._background(option)
+        background = _cell_background(option)
 
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -155,10 +155,6 @@ class GraphDelegate(QStyledItemDelegate):
         painter.restore()
 
     # ------------------------------------------------------------------
-    @staticmethod
-    def _background(option: QStyleOptionViewItem) -> str:
-        return _cell_background(option)
-
     @staticmethod
     def _x(rect: QRect, lane: int) -> float:
         return rect.left() + _EDGE_PADDING + lane * LANE_SPACING + LANE_SPACING / 2
