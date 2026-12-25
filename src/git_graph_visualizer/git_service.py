@@ -273,6 +273,9 @@ class GitService:
         for path in (change.previous_path, change.path):
             if path and path not in paths:
                 paths.append(path)
+        if not paths:
+            # Sem pathspec o `git show` despejaria o diff do commit inteiro.
+            raise GitError("Não há arquivo para mostrar o diff (caminho vazio).")
         raw = self._run_bytes(
             root,
             [
