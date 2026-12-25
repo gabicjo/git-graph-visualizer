@@ -343,6 +343,24 @@ class GitService:
         self._run(root, ["checkout", "-b", validated])
         return validated
 
+    def create_branch_at(
+        self, root: Path, name: str, commit: str
+    ) -> str:
+        """Cria uma branch em ``commit`` e já a seleciona (``checkout -b``)."""
+        validated = self._validate_branch_name(root, name)
+        target = commit.strip()
+        if not target:
+            raise GitError("O commit para a nova branch não pode ficar vazio.")
+        self._run(root, ["checkout", "-b", validated, target])
+        return validated
+
+    def checkout_commit(self, root: Path, commit: str) -> None:
+        """Muda para um commit com HEAD destacado (``switch --detach``)."""
+        target = commit.strip()
+        if not target:
+            raise GitError("O commit do checkout não pode ficar vazio.")
+        self._run(root, ["switch", "--detach", target])
+
     def checkout_branch(self, root: Path, branch: str) -> None:
         """Seleciona uma branch existente (``git checkout``)."""
         self._run(root, ["checkout", branch])
