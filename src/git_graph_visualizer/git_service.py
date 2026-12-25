@@ -605,28 +605,23 @@ class GitService:
             ) from exc
         if result.returncode != 0:
             detail = result.stderr.decode("utf-8", errors="replace").strip()
-            raise GitError(f"git {' '.join(args[:1])} falhou: {detail}")
+            if not detail:
+                # Alguns comandos (commit, merge...) explicam a falha no stdout.
+                detail = result.stdout.decode(
+                    "utf-8", errors="replace"
+                ).strip()
+            raise GitError(f"git {args[0]} falhou: {detail}")
         return result.stdout
 
     def _run_optional(self, cwd: Path, args: list[str]) -> str | None:
         """Roda um comando que pode falhar legitimamente; None se falhar."""
         try:
-            result = subprocess.run(
-                [self._git, *args],
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="surrogateescape",
-                check=False,
-            )
-        except FileNotFoundError as exc:
-            raise GitNotFoundError(
-                "O executável 'git' não foi encontrado no PATH."
-            ) from exc
-        if result.returncode != 0:
+            raw = self._run_bytes(cwd, args)
+        except GitNotFoundError:
+            raise
+        except GitError:
             return None
-        return result.stdout
+        return raw.decode("utf-8", errors="surrogateescape")
 
     def _run(
         self,
@@ -637,21 +632,11 @@ class GitService:
         error_message: str | None = None,
     ) -> str:
         try:
-            result = subprocess.run(
-                [self._git, *args],
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="surrogateescape",
-                check=False,
-            )
-        except FileNotFoundError as exc:
-            raise GitNotFoundError(
-                "O executável 'git' não foi encontrado no PATH."
-            ) from exc
-        if result.returncode != 0:
-            detail = result.stderr.strip() or result.stdout.strip()
-            message = error_message or f"git {args[0]} falhou: {detail}"
-            raise error_class(message)
-        return result.stdout
+            raw = self._run_bytes(cwd, args)
+        except GitNotFoundError:
+            raise
+        except GitError as exc:
+            if error_class is GitError and error_message is None:
+                raise
+            raise error_class(error_message or str(exc)) from exc
+        return raw.decode("utf-8", errors="surrogateescape")
