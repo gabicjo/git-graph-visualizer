@@ -140,6 +140,10 @@ src/git_graph_visualizer/
   git_service.py     # leitura/escrita do Git via subprocess
   graph.py           # algoritmo de lanes do grafo (puro, sem Qt)
   graph_delegate.py  # pintura QPainter das lanes/curvas na tabela
+  config.py          # config.json: cores, último repo/recentes, editor, página
+  opener.py          # abre arquivo no editor e pasta no gerenciador (sem shell)
+  settings_dialog.py # diálogo de configurações de cores
+  workers.py         # tarefas de leitura em segundo plano (QThreadPool)
 ```
 
 ## Fora do escopo da v1
