@@ -171,8 +171,9 @@ class GitService:
         ``skip`` permite paginar em ordem estável: a próxima página continua
         exatamente onde a anterior parou, sem repetir commits.
         """
-        if self._run_optional(root, ["rev-parse", "--verify", "-q", "HEAD"]) is None:
-            return ()  # Repositório ainda sem nenhum commit.
+        # Sem atalho por HEAD: repositório vazio sai vazio do próprio
+        # `log --all`, e um HEAD não-nascido (branch órfã recém-criada)
+        # não pode esconder os commits das outras branches.
         fmt = "%H%x1f%P%x1f%ct%x1f%s%x1f%D%x1f%an%x1f%ae%x1e"
         raw = self._run(
             root,
