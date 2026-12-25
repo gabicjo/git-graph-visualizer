@@ -48,6 +48,13 @@ def accent_text_color(accent: str) -> str:
     """Cor legível de texto sobre o acento translúcido."""
     return _mix(accent, "#FFFFFF", 0.52)
 
+
+def readable_text_color(background: str) -> str:
+    """Texto legível (preto/branco) sobre um fundo ``#RRGGBB`` qualquer."""
+    red, green, blue = (int(background[i : i + 2], 16) for i in (1, 3, 5))
+    luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    return "#141414" if luminance > 140 else "#FFFFFF"
+
 MONO_FONT = "JetBrainsMono Nerd Font Mono"
 FONT_FAMILY = (
     '"JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font",'

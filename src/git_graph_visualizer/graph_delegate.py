@@ -24,7 +24,14 @@ from PySide6.QtWidgets import (
 )
 
 from .graph import GraphRow, lane_color
-from .theme import ACCENT_TEXT, CARD, CARD_HOVER, SELECTED, TEXT
+from .theme import (
+    ACCENT_TEXT,
+    CARD,
+    CARD_HOVER,
+    SELECTED,
+    TEXT,
+    readable_text_color,
+)
 
 LANE_SPACING = 18
 _EDGE_PADDING = 7
@@ -68,14 +75,6 @@ def _draw_focus_rect(
     painter.fillRect(
         QRect(rect.right(), rect.top(), 1, rect.height()), QColor(color)
     )
-
-
-def _readable_on(color: QColor) -> str:
-    """Texto legível (preto/branco) sobre o fundo colorido da pill."""
-    luminance = (
-        0.2126 * color.red() + 0.7152 * color.green() + 0.0722 * color.blue()
-    )
-    return "#141414" if luminance > 140 else "#FFFFFF"
 
 
 class GraphDelegate(QStyledItemDelegate):
@@ -323,7 +322,7 @@ class CommitMessageDelegate(QStyledItemDelegate):
             painter.setBrush(pill_color)
             painter.drawRect(pill_rect)
             painter.setFont(pill_font)
-            painter.setPen(QColor(_readable_on(pill_color)))
+            painter.setPen(QColor(readable_text_color(lane_color(row.lane))))
             painter.drawText(
                 pill_rect,
                 Qt.AlignmentFlag.AlignCenter,

@@ -15,15 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .config import AppConfig
-from .theme import BORDER, accent_text_color, stylesheet
-
-
-def _readable_text(background: str) -> str:
-    color = QColor(background)
-    luminance = (
-        0.2126 * color.red() + 0.7152 * color.green() + 0.0722 * color.blue()
-    )
-    return "#141414" if luminance > 140 else "#FFFFFF"
+from .theme import BORDER, accent_text_color, readable_text_color, stylesheet
 
 
 class SettingsDialog(QDialog):
@@ -110,7 +102,7 @@ class SettingsDialog(QDialog):
             border = f"1px solid {BORDER}"
         button.setStyleSheet(
             f"background-color: {color};"
-            f" color: {_readable_text(color)};"
+            f" color: {readable_text_color(color)};"
             f" border: {border}; font-weight: 700;"
         )
         if button not in self._color_buttons:

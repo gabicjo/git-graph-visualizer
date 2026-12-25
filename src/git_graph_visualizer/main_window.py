@@ -94,6 +94,7 @@ from .theme import (
     TEXT_FAINT,
     TEXT_MUTED,
     accent_text_color,
+    readable_text_color,
     stylesheet,
 )
 from .workers import FunctionTask, TaskSignals
@@ -128,15 +129,6 @@ def _with_alpha(color: str, alpha: float) -> QColor:
     result = QColor(color)
     result.setAlphaF(alpha)
     return result
-
-
-def _readable_text_color(background: str) -> str:
-    """Texto legível (preto/branco) sobre um fundo colorido qualquer."""
-    color = QColor(background)
-    luminance = (
-        0.2126 * color.red() + 0.7152 * color.green() + 0.0722 * color.blue()
-    )
-    return "#141414" if luminance > 140 else "#FFFFFF"
 
 
 class CommitsTable(QTableWidget):
@@ -2969,7 +2961,7 @@ class MainWindow(QMainWindow):
         self._detail_branch_label.setText(graph_row.branch_label)
         self._detail_branch_label.setStyleSheet(
             f"background-color: {background};"
-            f" color: {_readable_text_color(background)};"
+            f" color: {readable_text_color(background)};"
             " font-weight: 700; font-size: 11px; padding: 2px 6px;"
         )
         self._detail_branch_label.setVisible(True)
