@@ -38,10 +38,11 @@ class SettingsDialog(QDialog):
 
         self._app_primary = config.app_primary
         self._graph_primary = config.graph_primary
-        # O diálogo só edita cores; último aberto/recentes/editor são preservados.
+        # O diálogo só edita cores; demais chaves do config são preservadas.
         self._last_repository = config.last_repository
         self._recent_repositories = config.recent_repositories
         self._editor = config.editor
+        self._commit_page_size = config.commit_page_size
         self._secondary_rows: list[dict[str, str]] = []
         self._color_buttons: list[QPushButton] = []
 
@@ -209,4 +210,5 @@ class SettingsDialog(QDialog):
             last_repository=self._last_repository,
             recent_repositories=self._recent_repositories,
             editor=self._editor,
+            commit_page_size=self._commit_page_size,
         )
