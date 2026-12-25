@@ -291,6 +291,13 @@ class MainWindow(QMainWindow):
         self._refresh_button.setEnabled(False)
         self._refresh_button.clicked.connect(self._refresh_repository)
 
+        self._pull_button = QPushButton("[ ↓ Puxar ]", self)
+        self._pull_button.setToolTip(
+            "Prevê e confirma git pull --ff-only para o upstream da branch atual"
+        )
+        self._pull_button.setEnabled(False)
+        self._pull_button.clicked.connect(self._request_pull)
+
         self._settings_button = QPushButton("[ ⚙ Configurações ]", self)
         self._settings_button.setToolTip(
             "Muda as cores do aplicativo e do grafo (Ctrl+,)"
@@ -310,6 +317,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._sync_badge)
         layout.addStretch(1)
         layout.addWidget(self._loading_bar)
+        layout.addWidget(self._pull_button)
         layout.addWidget(self._refresh_button)
         layout.addWidget(self._settings_button)
         layout.addWidget(self._select_button)
@@ -800,6 +808,7 @@ class MainWindow(QMainWindow):
                 chain.append(widget)
 
         add(getattr(self, "_branch_button", None))
+        add(getattr(self, "_pull_button", None))
         add(getattr(self, "_refresh_button", None))
         add(getattr(self, "_settings_button", None))
         add(getattr(self, "_select_button", None))
@@ -860,6 +869,131 @@ class MainWindow(QMainWindow):
                     self._config.commit_page_size, len(self._all_commits)
                 ),
             )
+
+    def _request_pull(self) -> None:
+        """Prevê a pull, confirma a operação e executa git pull --ff-only."""
+        if (
+            self._snapshot is None
+            or self._snapshot_loading
+            or self._snapshot.info.branch is None
+            or self._snapshot.info.upstream is None
+        ):
+            return
+
+        root = self._snapshot.info.root
+        preview_request = getattr(self, "_pull_preview_request_id", 0) + 1
+        self._pull_preview_request_id = preview_request
+        self._pull_button.setEnabled(False)
+
+        def handle_preview_success(
+            rid: int, result: object
+        ) -> None:
+            if rid != self._pull_preview_request_id:
+                return
+            self._update_pull_button_state()
+            if not isinstance(result, tuple) or len(result) != 4:
+                QMessageBox.critical(
+                    self,
+                    "Não foi possível prever o pull",
+                    "A resposta da prévia do Git é inválida.",
+                )
+                return
+            branch, upstream, count, subjects = result
+            if not isinstance(branch, str) or not isinstance(upstream, str):
+                return
+            if not isinstance(count, int) or not isinstance(subjects, tuple):
+                return
+
+            subject_lines = "\n".join(
+                f"• {subject}" for subject in subjects
+            )
+            if not subject_lines:
+                subject_lines = "Nenhum commit recebido."
+            answer = QMessageBox.question(
+                self,
+                "Confirmar pull",
+                f"Branch: {branch}\n"
+                f"Upstream: {upstream}\n"
+                f"Commits recebidos: {count}\n\n"
+                f"{subject_lines}\n\n"
+                "Executar git pull --ff-only?",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            self._execute_pull(root, branch, upstream)
+
+        def handle_preview_failure(rid: int, exc: Exception) -> None:
+            if rid != self._pull_preview_request_id:
+                return
+            self._update_pull_button_state()
+            QMessageBox.critical(
+                self,
+                "Não foi possível prever o pull",
+                str(exc),
+            )
+
+        self._start_background_task(
+            preview_request,
+            lambda: self._service.preview_pull(root),
+            handle_preview_success,
+            handle_preview_failure,
+        )
+
+    def _update_pull_button_state(self) -> None:
+        """Mantém o botão Pull coerente com snapshot e loading."""
+        self._pull_button.setEnabled(
+            not self._snapshot_loading
+            and self._snapshot is not None
+            and self._snapshot.info.branch is not None
+            and self._snapshot.info.upstream is not None
+        )
+
+    def _execute_pull(self, root: Path, branch: str, upstream: str) -> None:
+        """Executa o pull em segundo plano e sempre recarrega o snapshot."""
+        self._pull_button.setEnabled(False)
+        pull_request = getattr(self, "_pull_request_id", 0) + 1
+        self._pull_request_id = pull_request
+
+        def handle_pull_success(_rid: int, new_head: object) -> None:
+            def show_success(snapshot: RepositorySnapshot) -> None:
+                del snapshot
+                if isinstance(new_head, str):
+                    self._show_commit_hint(
+                        f"Pull concluído em '{branch}' a partir de "
+                        f"'{upstream}' (HEAD {new_head[:7]}).",
+                        KIND_TEXT_COLORS[ChangeKind.ADDED],
+                    )
+
+            self._load_repository(
+                root,
+                on_success=show_success,
+                on_failure=show_success,
+            )
+
+        def handle_pull_failure(_rid: int, exc: Exception) -> None:
+            def show_failure(_snapshot: RepositorySnapshot) -> None:
+                del _snapshot
+                QMessageBox.critical(
+                    self,
+                    "Pull não concluído",
+                    str(exc),
+                )
+
+            self._load_repository(
+                root,
+                on_success=show_failure,
+                on_failure=show_failure,
+            )
+
+        self._start_background_task(
+            pull_request,
+            lambda: self._service.pull_ff_only(root),
+            handle_pull_success,
+            handle_pull_failure,
+        )
 
     # ------------------------------------------------------------------
     # Persistência do último repositório e dos recentes
@@ -1066,6 +1200,12 @@ class MainWindow(QMainWindow):
         self._loading_bar.setVisible(loading)
         self._content.setEnabled(not loading)
         self._branch_button.setEnabled(not loading)
+        self._pull_button.setEnabled(
+            not loading
+            and self._snapshot is not None
+            and self._snapshot.info.branch is not None
+            and self._snapshot.info.upstream is not None
+        )
         self._refresh_button.setEnabled(self._current_path is not None)
 
     def _load_repository(
@@ -1166,6 +1306,11 @@ class MainWindow(QMainWindow):
                 "HEAD destacado — clique para selecionar uma branch"
             )
         self._update_sync_badge(snapshot.info.upstream, snapshot.info.ahead, snapshot.info.behind)
+        self._pull_button.setEnabled(
+            not self._snapshot_loading
+            and snapshot.info.branch is not None
+            and snapshot.info.upstream is not None
+        )
         self._refresh_button.setEnabled(True)
         self._empty_state.setVisible(False)
         self._content.setVisible(True)

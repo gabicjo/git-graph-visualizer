@@ -94,6 +94,13 @@ uma nova branch já selecionada e fazer merge — o popup mostra, num painel
 lateral, as outras branches para mesclar na atual; em conflito, o merge
 para e os arquivos conflitando aparecem no status para resolver e enviar.
 
+O botão **Puxar** no topo fica disponível somente quando há branch atual e
+upstream configurado. Ao acioná-lo, o app busca o upstream em segundo plano
+para mostrar branch, upstream, quantidade de commits recebidos e seus
+assuntos; somente após confirmação executa `git pull --ff-only`. Casos que
+exijam merge/rebase são recusados pelo modo fast-forward-only, com a falha
+legível, e o snapshot é recarregado após sucesso ou falha.
+
 No menu de contexto do commit (botão direito) e no detalhe do commit há
 `Reverter este commit…`: com confirmação em dois passos, roda
 `git revert --no-edit <hash>` e cria um commit novo que desfaz o escolhido,
@@ -153,6 +160,6 @@ src/git_graph_visualizer/
 
 ## Fora do escopo da v1
 
-Pull/push, busca no histórico além do que foi
+Push e busca no histórico além do que foi
 carregado, tema claro. O grafo desenha branches e merges existentes;
 tags/branches aparecem no tooltip da mensagem do commit.

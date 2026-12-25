@@ -409,6 +409,47 @@ class GitService:
             raise GitError("O merge foi feito, mas o HEAD não foi lido.")
         return new_head.strip()
 
+    def preview_pull(self, root: Path) -> tuple[str, str, int, tuple[str, ...]]:
+        """Busca o upstream e retorna branch, upstream, contagem e assuntos recebidos.
+
+        Esta operação consulta o remoto e pode realizar rede, mas não altera
+        a branch local. É usada antes da confirmação explícita do pull.
+        """
+        branch = self._run_optional(root, ["symbolic-ref", "--short", "-q", "HEAD"])
+        if branch is None or not branch.strip():
+            raise GitError("Não é possível puxar: o HEAD não está numa branch.")
+        branch_name = branch.strip()
+
+        upstream = self._run_optional(
+            root,
+            ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+        )
+        if upstream is None or not upstream.strip():
+            raise GitError(
+                f"A branch '{branch_name}' não possui upstream configurado."
+            )
+        upstream_name = upstream.strip()
+
+        self._run(root, ["fetch", upstream_name.split("/", 1)[0]])
+        subjects_raw = self._run_optional(
+            root,
+            ["log", "--format=%s", f"HEAD..{upstream_name}"],
+        )
+        subjects = tuple(
+            line.strip()
+            for line in (subjects_raw or "").splitlines()
+            if line.strip()
+        )
+        return branch_name, upstream_name, len(subjects), subjects
+
+    def pull_ff_only(self, root: Path) -> str:
+        """Executa ``git pull --ff-only`` e retorna o novo HEAD."""
+        self._run(root, ["pull", "--ff-only"])
+        new_head = self._run_optional(root, ["rev-parse", "HEAD"])
+        if new_head is None:
+            raise GitError("O pull foi concluído, mas o HEAD não foi lido.")
+        return new_head.strip()
+
     def revert_commit(self, root: Path, commit: str) -> str:
         """Reverte ``commit`` criando um commit novo; retorna o novo HEAD.
 
