@@ -303,13 +303,15 @@ class GitService:
     # ------------------------------------------------------------------
     def stage_changes(self, root: Path, changes: tuple[FileChange, ...]) -> None:
         """Prepara arquivos (``git add -- <paths>``), incluindo renomeações."""
-        paths = self._paths_of(changes)
+        # Só o destino: numa renomeação já preparada o caminho antigo
+        # não existe mais na working tree e o git add recusa o pathspec.
+        paths = self._paths_of(changes, include_previous=False)
         if paths:
             self._run(root, ["add", "--", *paths])
 
     def unstage_changes(self, root: Path, changes: tuple[FileChange, ...]) -> None:
         """Desprepara arquivos (``git restore --staged -- <paths>``)."""
-        paths = self._paths_of(changes)
+        paths = self._paths_of(changes, include_previous=True)
         if paths:
             self._run(root, ["restore", "--staged", "--", *paths])
 
@@ -430,11 +432,16 @@ class GitService:
         return new_head.strip()
 
     @staticmethod
-    def _paths_of(changes: tuple[FileChange, ...]) -> list[str]:
-        """Caminhos únicos (origem + destino em renomeações), em ordem."""
+    def _paths_of(
+        changes: tuple[FileChange, ...], *, include_previous: bool
+    ) -> list[str]:
+        """Caminhos únicos em ordem; origem só quando pedida (despreparar)."""
         paths: list[str] = []
         for change in changes:
-            for path in (change.previous_path, change.path):
+            candidates = (change.previous_path, change.path)
+            if not include_previous:
+                candidates = (change.path,)
+            for path in candidates:
                 if path and path not in paths:
                     paths.append(path)
         return paths
