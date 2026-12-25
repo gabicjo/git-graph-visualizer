@@ -814,9 +814,10 @@ class MainWindow(QMainWindow):
         add(getattr(self, "_commits_table", None))
         add(getattr(self, "_load_more_button", None))
         add(getattr(self, "_load_all_button", None))
-        add(getattr(self, "_commit_files_list", None))
+        # Cabeçalho do detalhe fica visualmente acima da lista de arquivos.
         add(getattr(self, "_detail_revert_button", None))
         add(getattr(self, "_detail_close_button", None))
+        add(getattr(self, "_commit_files_list", None))
         for previous, following in itertools.pairwise(chain):
             self.setTabOrder(previous, following)
 
