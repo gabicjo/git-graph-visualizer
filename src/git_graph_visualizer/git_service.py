@@ -205,12 +205,18 @@ class GitService:
                 author_email,
             ) = fields
             refs, is_head, branches = self._parse_refs(refs_raw, local_branches)
+            try:
+                timestamp_value = int(timestamp)
+            except ValueError as exc:
+                raise GitError(
+                    f"Data inesperada no histórico: {timestamp!r}."
+                ) from exc
             commits.append(
                 CommitInfo(
                     hash=commit_hash,
                     subject=subject,
                     parents=tuple(parents.split()) if parents.strip() else (),
-                    timestamp=int(timestamp),
+                    timestamp=timestamp_value,
                     refs=refs,
                     is_head=is_head,
                     branches=branches,
@@ -465,6 +471,11 @@ class GitService:
             index += 1
             letter = status[0]
             if letter in ("R", "C"):
+                if index + 1 >= len(tokens):
+                    raise GitError(
+                        "Saída inesperada de `git diff --name-status` "
+                        "(renomeação truncada)."
+                    )
                 previous = tokens[index].decode(
                     "utf-8", errors="surrogateescape"
                 )
@@ -474,6 +485,11 @@ class GitService:
                 index += 2
                 entries.append((letter, previous, path))
             else:
+                if index >= len(tokens):
+                    raise GitError(
+                        "Saída inesperada de `git diff --name-status` "
+                        "(registro truncado)."
+                    )
                 path = tokens[index].decode("utf-8", errors="surrogateescape")
                 index += 1
                 entries.append((letter, None, path))
@@ -500,10 +516,25 @@ class GitService:
             if len(fields) != 3:
                 continue
             additions_raw, deletions_raw, path = fields
+            if path == "" and index + 1 >= len(tokens):
+                raise GitError(
+                    "Saída inesperada de `git diff --numstat` "
+                    "(renomeação truncada)."
+                )
             if path == "":
                 index += 2  # Pula origem e destino (já vêm do name-status).
-            additions = None if additions_raw == "-" else int(additions_raw)
-            deletions = None if deletions_raw == "-" else int(deletions_raw)
+            try:
+                additions = (
+                    None if additions_raw == "-" else int(additions_raw)
+                )
+                deletions = (
+                    None if deletions_raw == "-" else int(deletions_raw)
+                )
+            except ValueError as exc:
+                raise GitError(
+                    "Saída inesperada de `git diff --numstat`: "
+                    f"{additions_raw!r}/{deletions_raw!r}."
+                ) from exc
             entries.append((additions, deletions))
         return entries
 
