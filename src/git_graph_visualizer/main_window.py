@@ -13,10 +13,21 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
-from PySide6.QtCore import QEvent, QItemSelection, QPoint, QSize, Qt, QThreadPool
+from PySide6.QtCore import (
+    QDate,
+    QEvent,
+    QItemSelection,
+    QPoint,
+    QSize,
+    Qt,
+    QThreadPool,
+)
 from PySide6.QtGui import QColor, QFont, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
+    QComboBox,
+    QDateEdit,
     QDialog,
     QFileDialog,
     QFrame,
@@ -105,8 +116,10 @@ class MainWindow(QMainWindow):
         self._config_path = config_path
         self._current_path: Path | None = None
         self._snapshot: RepositorySnapshot | None = None
+        self._all_commits: tuple[CommitInfo, ...] = ()
         self._commits: tuple[CommitInfo, ...] = ()
         self._graph_rows: tuple[GraphRow, ...] = ()
+        self._updating_filters = False
         self._commit_detail_open = False
         self._closing_commit_detail = False
         self._commit_armed = False
@@ -399,6 +412,8 @@ class MainWindow(QMainWindow):
 
     def _build_commits_card(self) -> QFrame:
         card, layout, self._commits_count_chip = self._make_card("Commits", self)
+        layout.addLayout(self._build_commit_search_bar(card))
+        layout.addWidget(self._build_commit_filter_panel(card))
 
         self._graph_delegate = GraphDelegate(self)
         self._graph_delegate.set_focus_color(
@@ -456,6 +471,109 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._commits_table, stretch=1)
         layout.addWidget(self._build_commit_detail(card))
         return card
+
+    def _build_commit_search_bar(self, parent: QWidget) -> QHBoxLayout:
+        """Busca ao vivo e botões [ Filtros ] e [ Limpar ] sobre a tabela."""
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+
+        self._commit_search_edit = QLineEdit(parent)
+        self._commit_search_edit.setObjectName("CommitSearchEdit")
+        self._commit_search_edit.setPlaceholderText(
+            "Buscar por mensagem, hash ou autor…"
+        )
+        self._commit_search_edit.setClearButtonEnabled(True)
+        self._commit_search_edit.setToolTip(
+            "Filtra ao vivo por trecho da mensagem, hash (curto ou completo) "
+            "ou nome/e-mail do autor (Enter aplica)"
+        )
+        self._commit_search_edit.textChanged.connect(
+            self._apply_commit_filters
+        )
+        self._commit_search_edit.returnPressed.connect(
+            self._apply_commit_filters
+        )
+
+        self._filters_toggle_button = QPushButton("[ Filtros ]", parent)
+        self._filters_toggle_button.setCheckable(True)
+        self._filters_toggle_button.setAutoDefault(False)
+        self._filters_toggle_button.setToolTip(
+            "Mostra filtros por branch e período (data inicial/final)"
+        )
+        self._filters_toggle_button.toggled.connect(
+            self._toggle_filter_panel
+        )
+
+        self._clear_filters_button = QPushButton("[ Limpar ]", parent)
+        self._clear_filters_button.setAutoDefault(False)
+        self._clear_filters_button.setToolTip(
+            "Limpa a busca e os filtros e restaura a lista completa"
+        )
+        self._clear_filters_button.setVisible(False)
+        self._clear_filters_button.clicked.connect(
+            lambda _checked=False: self._clear_commit_filters()
+        )
+
+        bar.addWidget(self._commit_search_edit, stretch=1)
+        bar.addWidget(self._filters_toggle_button)
+        bar.addWidget(self._clear_filters_button)
+        return bar
+
+    def _build_commit_filter_panel(self, parent: QWidget) -> QFrame:
+        """Painel recolhível com filtros de branch e período."""
+        panel = QFrame(parent)
+        panel.setObjectName("CommitFilterPanel")
+        self._commit_filter_panel = panel
+        layout = QHBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+
+        branch_label = QLabel("Branch:", panel)
+        branch_label.setObjectName("Muted")
+        self._branch_filter_combo = QComboBox(panel)
+        self._branch_filter_combo.setToolTip(
+            "Mostra só os commits alcançáveis pela branch selecionada"
+        )
+        self._branch_filter_combo.addItem("Todas as branches", None)
+        self._branch_filter_combo.currentIndexChanged.connect(
+            self._apply_commit_filters
+        )
+
+        self._commit_date_from_check = QCheckBox("De:", panel)
+        self._commit_date_from_edit = QDateEdit(panel)
+        self._commit_date_from_edit.setCalendarPopup(True)
+        self._commit_date_from_edit.setDisplayFormat("dd/MM/yyyy")
+        self._commit_date_from_edit.setDate(QDate.currentDate())
+        self._commit_date_from_edit.setEnabled(False)
+        self._commit_date_from_check.toggled.connect(
+            self._on_commit_date_filter_toggled
+        )
+        self._commit_date_from_edit.dateChanged.connect(
+            self._apply_commit_filters
+        )
+
+        self._commit_date_to_check = QCheckBox("Até:", panel)
+        self._commit_date_to_edit = QDateEdit(panel)
+        self._commit_date_to_edit.setCalendarPopup(True)
+        self._commit_date_to_edit.setDisplayFormat("dd/MM/yyyy")
+        self._commit_date_to_edit.setDate(QDate.currentDate())
+        self._commit_date_to_edit.setEnabled(False)
+        self._commit_date_to_check.toggled.connect(
+            self._on_commit_date_filter_toggled
+        )
+        self._commit_date_to_edit.dateChanged.connect(
+            self._apply_commit_filters
+        )
+
+        layout.addWidget(branch_label)
+        layout.addWidget(self._branch_filter_combo, stretch=1)
+        layout.addSpacing(8)
+        layout.addWidget(self._commit_date_from_check)
+        layout.addWidget(self._commit_date_from_edit)
+        layout.addWidget(self._commit_date_to_check)
+        layout.addWidget(self._commit_date_to_edit)
+        panel.setVisible(False)
+        return panel
 
     def _build_commit_detail(self, parent: QWidget) -> QFrame:
         """Painel inferior do card de commits, com o diff do commit clicado."""
@@ -574,6 +692,14 @@ class MainWindow(QMainWindow):
         add(getattr(self, "_status_list", None))
         add(getattr(self, "_commit_message_edit", None))
         add(getattr(self, "_send_button", None))
+        add(getattr(self, "_commit_search_edit", None))
+        add(getattr(self, "_filters_toggle_button", None))
+        add(getattr(self, "_clear_filters_button", None))
+        add(getattr(self, "_branch_filter_combo", None))
+        add(getattr(self, "_commit_date_from_check", None))
+        add(getattr(self, "_commit_date_from_edit", None))
+        add(getattr(self, "_commit_date_to_check", None))
+        add(getattr(self, "_commit_date_to_edit", None))
         add(getattr(self, "_commits_table", None))
         add(getattr(self, "_commit_files_list", None))
         add(getattr(self, "_detail_close_button", None))
@@ -853,7 +979,12 @@ class MainWindow(QMainWindow):
 
     def _apply_snapshot(self, snapshot: RepositorySnapshot) -> None:
         """Mostra ``snapshot`` na tela (thread da interface)."""
+        previous_root = (
+            self._snapshot.info.root if self._snapshot is not None else None
+        )
         self._snapshot = snapshot
+        if snapshot.info.root != previous_root:
+            self._reset_commit_filters()
         self._disarm_commit_confirmation()
         self._current_path = snapshot.info.root
         self._repo_name_label.setText(snapshot.info.name)
@@ -1756,7 +1887,161 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Card/tabela de commits (com grafo)
     # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # Busca e filtros de commits
+    # ------------------------------------------------------------------
+    def _toggle_filter_panel(self, checked: bool) -> None:
+        self._commit_filter_panel.setVisible(checked)
+
+    def _on_commit_date_filter_toggled(self, _checked: bool) -> None:
+        self._commit_date_from_edit.setEnabled(
+            self._commit_date_from_check.isChecked()
+        )
+        self._commit_date_to_edit.setEnabled(
+            self._commit_date_to_check.isChecked()
+        )
+        self._apply_commit_filters()
+
+    def _reset_commit_filters(self) -> None:
+        """Volta busca e filtros ao estado neutro (sem disparar filtragem)."""
+        if not hasattr(self, "_commit_search_edit"):
+            return
+        self._updating_filters = True
+        try:
+            self._commit_search_edit.clear()
+            self._branch_filter_combo.setCurrentIndex(0)
+            self._commit_date_from_check.setChecked(False)
+            self._commit_date_to_check.setChecked(False)
+            self._commit_date_from_edit.setEnabled(False)
+            self._commit_date_to_edit.setEnabled(False)
+            self._filters_toggle_button.setChecked(False)
+            self._commit_filter_panel.setVisible(False)
+        finally:
+            self._updating_filters = False
+
+    def _clear_commit_filters(self) -> None:
+        """[ Limpar ]: restaura a lista completa carregada."""
+        self._reset_commit_filters()
+        self._apply_commit_filters()
+
+    def _refresh_branch_filter_options(self) -> None:
+        """Atualiza o combo de branches preservando a seleção válida."""
+        branches = self._snapshot.branches if self._snapshot is not None else ()
+        current = self._branch_filter_combo.currentData()
+        self._branch_filter_combo.blockSignals(True)
+        try:
+            self._branch_filter_combo.clear()
+            self._branch_filter_combo.addItem("Todas as branches", None)
+            for branch in branches:
+                self._branch_filter_combo.addItem(branch, branch)
+            index = self._branch_filter_combo.findData(current)
+            self._branch_filter_combo.setCurrentIndex(max(index, 0))
+        finally:
+            self._branch_filter_combo.blockSignals(False)
+
+    def _update_filter_date_bounds(self) -> None:
+        """Datas padrão dos filtros = menor/maior data dos commits carregados."""
+        if not self._all_commits:
+            return
+        dates = [commit.date.date() for commit in self._all_commits]
+        earliest, latest = min(dates), max(dates)
+        self._updating_filters = True
+        try:
+            if not self._commit_date_from_check.isChecked():
+                self._commit_date_from_edit.setDate(
+                    QDate(earliest.year, earliest.month, earliest.day)
+                )
+            if not self._commit_date_to_check.isChecked():
+                self._commit_date_to_edit.setDate(
+                    QDate(latest.year, latest.month, latest.day)
+                )
+        finally:
+            self._updating_filters = False
+
+    def _commit_filters_active(self) -> bool:
+        return (
+            bool(self._commit_search_edit.text().strip())
+            or self._branch_filter_combo.currentData() is not None
+            or self._commit_date_from_check.isChecked()
+            or self._commit_date_to_check.isChecked()
+        )
+
+    def _filtered_commits(self) -> tuple[CommitInfo, ...]:
+        """Aplica busca (mensagem/hash/autor) + branch + período juntos."""
+        commits = self._all_commits
+        if not self._commit_filters_active():
+            return commits
+        query = self._commit_search_edit.text().strip().casefold()
+        branch = self._branch_filter_combo.currentData()
+        date_from = (
+            self._commit_date_from_edit.date().toPython()
+            if self._commit_date_from_check.isChecked()
+            else None
+        )
+        date_to = (
+            self._commit_date_to_edit.date().toPython()
+            if self._commit_date_to_check.isChecked()
+            else None
+        )
+
+        reachable: set[str] | None = None
+        if branch is not None:
+            # Mesmo critério de `git log <branch>`: commits alcançáveis
+            # a partir da ponta da branch, dentro do que foi carregado.
+            by_hash = {commit.hash: commit for commit in commits}
+            reachable = set()
+            stack = [
+                commit.hash for commit in commits if branch in commit.branches
+            ]
+            while stack:
+                commit_hash = stack.pop()
+                if commit_hash in reachable:
+                    continue
+                commit = by_hash.get(commit_hash)
+                if commit is None:
+                    continue
+                reachable.add(commit_hash)
+                stack.extend(commit.parents)
+
+        filtered: list[CommitInfo] = []
+        for commit in commits:
+            if reachable is not None and commit.hash not in reachable:
+                continue
+            if query and not any(
+                query in field.casefold()
+                for field in (
+                    commit.subject,
+                    commit.hash,
+                    commit.author_name,
+                    commit.author_email,
+                )
+            ):
+                continue
+            if date_from is not None or date_to is not None:
+                commit_date = commit.date.date()
+                if date_from is not None and commit_date < date_from:
+                    continue
+                if date_to is not None and commit_date > date_to:
+                    continue
+            filtered.append(commit)
+        return tuple(filtered)
+
+    def _apply_commit_filters(self, *_args: object) -> None:
+        if self._updating_filters:
+            return
+        if not hasattr(self, "_commits_table"):
+            return
+        restored = self._render_commits(self._filtered_commits())
+        if not restored:
+            self._commits_table.scrollToTop()
+
     def _populate_commits(self, commits: tuple[CommitInfo, ...]) -> bool:
+        self._all_commits = commits
+        self._refresh_branch_filter_options()
+        self._update_filter_date_bounds()
+        return self._render_commits(self._filtered_commits())
+
+    def _render_commits(self, commits: tuple[CommitInfo, ...]) -> bool:
         # Recarregar (F5/Ctrl+R, preparar, etc.) não perde o lugar:
         # mesmo hash volta a ser a célula atual, com o detalhe se estava aberto.
         previous_row = self._commits_table.currentRow()
@@ -1778,11 +2063,24 @@ class MainWindow(QMainWindow):
         self._message_delegate.set_rows(rows)
         max_lanes = max((row.lane_count for row in rows), default=1)
         self._commits_table.setColumnWidth(0, graph_column_width(max_lanes))
-        self._commits_count_chip.setText(str(len(commits)))
+        filters_active = self._commit_filters_active()
+        if filters_active:
+            self._commits_count_chip.setText(
+                f"{len(commits)} de {len(self._all_commits)}"
+            )
+        else:
+            self._commits_count_chip.setText(str(len(commits)))
+        self._clear_filters_button.setVisible(filters_active)
 
         if not commits:
+            self._commits_table.clearContents()
             self._commits_table.setRowCount(1)
-            item = QTableWidgetItem("Nenhum commit ainda — repositório vazio.")
+            empty_text = (
+                "Nenhum commit corresponde ao filtro"
+                if filters_active
+                else "Nenhum commit ainda — repositório vazio."
+            )
+            item = QTableWidgetItem(empty_text)
             item.setForeground(QColor(TEXT_MUTED))
             item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self._commits_table.setItem(0, 2, item)
@@ -1800,6 +2098,8 @@ class MainWindow(QMainWindow):
 
             message_item = QTableWidgetItem(commit.subject)
             message_tooltip = commit.subject
+            if commit.author_label:
+                message_tooltip += f"\n\nAutor: {commit.author_label}"
             if rows[index].branch_label:
                 message_tooltip += f"\n\nBranch: {rows[index].branch_label}"
             if commit.refs:
@@ -2096,6 +2396,15 @@ class MainWindow(QMainWindow):
         finally:
             self._closing_commit_detail = False
 
+    @staticmethod
+    def _commit_detail_meta(commit: CommitInfo) -> str:
+        """Linha de metadados do detalhe: hash, autor e data."""
+        parts = [commit.hash]
+        if commit.author_label:
+            parts.append(commit.author_label)
+        parts.append(f"{commit.date:%d/%m/%Y %H:%M:%S}")
+        return " · ".join(parts)
+
     def _set_detail_branch_pill(self, graph_row: GraphRow | None) -> None:
         """Pill da branch ao lado do assunto, com a cor da lane do grafo."""
         if graph_row is None or not graph_row.branch_label:
@@ -2134,7 +2443,7 @@ class MainWindow(QMainWindow):
         self._detail_subject_label.setToolTip(commit.subject)
         self._set_detail_branch_pill(graph_row)
         self._detail_meta_label.setText(
-            f"{commit.hash} · {commit.date:%d/%m/%Y %H:%M:%S}"
+            self._commit_detail_meta(commit)
         )
         self._detail_total_added_label.setVisible(False)
         self._detail_total_removed_label.setVisible(False)
@@ -2202,7 +2511,7 @@ class MainWindow(QMainWindow):
         self._detail_subject_label.setToolTip(commit.subject)
         self._set_detail_branch_pill(graph_row)
         self._detail_meta_label.setText(
-            f"{commit.hash} · {commit.date:%d/%m/%Y %H:%M:%S}"
+            self._commit_detail_meta(commit)
         )
         self._detail_total_added_label.setText(f"+{total_added}")
         self._detail_total_removed_label.setText(f"-{total_removed}")

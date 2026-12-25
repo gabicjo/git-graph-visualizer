@@ -360,6 +360,37 @@ QLineEdit {{
 
 QLineEdit:focus {{ border: 1px solid {accent}; }}
 
+QComboBox, QDateEdit {{
+    background-color: {SELECTED};
+    border: 1px solid {BORDER};
+    border-radius: 0px;
+    padding: 5px 8px;
+}}
+
+QComboBox:focus, QDateEdit:focus {{ border: 1px solid {accent}; }}
+
+QComboBox:disabled, QDateEdit:disabled {{
+    color: {TEXT_FAINT};
+    background-color: transparent;
+}}
+
+QComboBox::drop-down, QDateEdit::drop-down {{
+    border: none;
+    width: 18px;
+}}
+
+QComboBox QAbstractItemView {{
+    background-color: {CARD};
+    border: 1px solid {BORDER};
+    selection-background-color: {SELECTED};
+    selection-color: {TEXT};
+    outline: none;
+}}
+
+QCheckBox {{ color: {TEXT_MUTED}; }}
+
+QFrame#CommitFilterPanel {{ background-color: transparent; border: none; }}
+
 QLabel#StatusBadge {{
     border-radius: 0px;
     padding: 2px 0px;
