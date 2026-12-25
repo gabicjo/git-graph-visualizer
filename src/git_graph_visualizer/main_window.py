@@ -134,6 +134,33 @@ def _readable_text_color(background: str) -> str:
     return "#141414" if luminance > 140 else "#FFFFFF"
 
 
+class CommitsTable(QTableWidget):
+    """Tabela de commits cujo menu de contexto é tratado pela janela.
+
+    Um ``QAbstractItemView`` não entrega ``QEvent.ContextMenu`` aos
+    filtros instalados: botão direito e tecla Menu chamam direto
+    ``contextMenuEvent``. Por isso o gancho é a subclasse, não um
+    filtro. Para a tecla Menu a posição importa menos que a linha
+    atual do teclado, então ela é reposicionada para o centro do
+    item corrente.
+    """
+
+    context_menu_handler: Callable[[QPoint], None] | None = None
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        handler = self.context_menu_handler
+        if handler is None:
+            super().contextMenuEvent(event)
+            return
+        pos = event.pos()
+        if event.reason() == QContextMenuEvent.Reason.Keyboard:
+            index = self.currentIndex()
+            if index.isValid():
+                pos = self.visualRect(index).center()
+        handler(pos)
+        event.accept()
+
+
 class MainWindow(QMainWindow):
     """Janela principal do visualizador."""
 
@@ -458,7 +485,10 @@ class MainWindow(QMainWindow):
         self._graph_delegate.set_focus_color(
             accent_text_color(self._config.app_primary)
         )
-        self._commits_table = QTableWidget(card)
+        self._commits_table = CommitsTable(card)
+        self._commits_table.context_menu_handler = (
+            self._show_commit_context_menu
+        )
         self._commits_table.setObjectName("CommitsTable")
         self._commits_table.setColumnCount(4)
         self._commits_table.setHorizontalHeaderLabels(
@@ -2414,13 +2444,6 @@ class MainWindow(QMainWindow):
             if isinstance(change, CommitFileChange):
                 self._toggle_commit_file_diff(change)
                 return True
-        if (
-            event.type() == QEvent.Type.ContextMenu
-            and watched is self._commits_table
-            and isinstance(event, QContextMenuEvent)
-        ):
-            self._show_commit_context_menu(event.pos())
-            return True
         if event.type() == QEvent.Type.KeyPress and isinstance(
             event, QKeyEvent
         ):
