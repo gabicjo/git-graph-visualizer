@@ -168,8 +168,8 @@ QLabel#RepoName {{
 }}
 
 QPushButton#BranchPill {{
-    background-color: {_rgba(accent, 0.18)};
-    color: {accent_text};
+    background-color: {SELECTED};
+    color: {TEXT};
     border: none;
     border-radius: 0px;
     padding: 3px 10px;
@@ -178,7 +178,7 @@ QPushButton#BranchPill {{
 }}
 
 QPushButton#BranchPill:hover {{
-    background-color: {_rgba(accent, 0.30)};
+    background-color: {CARD_HOVER};
 }}
 
 QWidget#BranchPopup {{
@@ -296,12 +296,6 @@ QListWidget#StatusList:focus, QListWidget#CommitFilesList:focus,
 QTableWidget#CommitsTable:focus {{
     border: 1px solid {accent};
     outline: none;
-}}
-
-QListWidget#StatusList:focus::item:selected,
-QListWidget#CommitFilesList:focus::item:selected,
-QTableWidget#CommitsTable:focus::item:selected {{
-    background-color: {_rgba(accent, 0.35)};
 }}
 
 QWidget#ChangeRow[current="true"] {{
