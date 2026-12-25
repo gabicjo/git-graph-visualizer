@@ -64,7 +64,12 @@ from PySide6.QtWidgets import (
 )
 
 from .config import AppConfig, load_config, save_config
-from .git_service import GitError, GitNotFoundError, GitService
+from .git_service import (
+    GitError,
+    GitNotFoundError,
+    GitService,
+    NotGitRepositoryError,
+)
 from .graph import GraphRow, lane_color, layout_graph, set_lane_colors
 from .graph_delegate import (
     CommitMessageDelegate,
@@ -885,6 +890,20 @@ class MainWindow(QMainWindow):
         self._persist_config()
         self._refresh_repository_shortcuts()
 
+    def _forget_repository_if_stale(
+        self, path: Path, exc: Exception
+    ) -> None:
+        """Esquece ``path`` só se ele realmente não serve mais.
+
+        Pasta sumida ou que deixou de ser repositório sai da lista;
+        falha transitória (ex.: git fora do PATH nesta máquina) não
+        apaga o histórico do usuário.
+        """
+        if isinstance(exc, GitNotFoundError):
+            return
+        if isinstance(exc, NotGitRepositoryError) or not path.is_dir():
+            self._forget_repository(path)
+
     def _restore_last_repository(self) -> None:
         """Reabre o último repositório, silenciosamente se ele sumiu."""
         last = self._config.last_repository
@@ -894,14 +913,18 @@ class MainWindow(QMainWindow):
         self._load_repository(
             path,
             silent=True,
-            on_failure=lambda _exc: self._forget_repository(path),
+            on_failure=lambda exc: self._forget_repository_if_stale(
+                path, exc
+            ),
         )
 
     def _open_recent_repository(self, path: Path) -> None:
         """Abre um recente; se ele não existir mais, tira-o da lista."""
         self._load_repository(
             path,
-            on_failure=lambda _exc: self._forget_repository(path),
+            on_failure=lambda exc: self._forget_repository_if_stale(
+                path, exc
+            ),
         )
 
     def _refresh_repository_shortcuts(self) -> None:
