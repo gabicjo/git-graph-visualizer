@@ -921,10 +921,8 @@ class MainWindow(QMainWindow):
 
     def _refresh_repository_shortcuts(self) -> None:
         """Atualiza atalhos de recentes (estado vazio e menu do botão)."""
-        if hasattr(self, "_recent_layout"):
-            self._refresh_recent_repository_buttons()
-        if hasattr(self, "_select_menu"):
-            self._refresh_select_menu()
+        self._refresh_recent_repository_buttons()
+        self._refresh_select_menu()
 
     def _refresh_recent_repository_buttons(self) -> None:
         """Recria os botões de recentes do estado vazio."""
@@ -2078,8 +2076,6 @@ class MainWindow(QMainWindow):
 
     def _reset_commit_filters(self) -> None:
         """Volta busca e filtros ao estado neutro (sem disparar filtragem)."""
-        if not hasattr(self, "_commit_search_edit"):
-            return
         self._updating_filters = True
         try:
             self._commit_search_edit.clear()
@@ -2203,8 +2199,6 @@ class MainWindow(QMainWindow):
     def _apply_commit_filters(self, *_args: object) -> None:
         if self._updating_filters:
             return
-        if not hasattr(self, "_commits_table"):
-            return
         restored = self._render_commits(self._filtered_commits())
         if not restored:
             self._commits_table.scrollToTop()
@@ -2217,8 +2211,6 @@ class MainWindow(QMainWindow):
 
     def _update_commit_pager(self) -> None:
         """Mostra o rodapé só quando ainda há histórico não carregado."""
-        if not hasattr(self, "_commit_pager"):
-            return
         loaded = len(self._all_commits)
         total = max(self._total_commits, loaded)
         partial = total > loaded
@@ -2480,7 +2472,7 @@ class MainWindow(QMainWindow):
             event, QKeyEvent
         ):
             key = event.key()
-            if key == Qt.Key.Key_Escape and self._handle_escape(watched):
+            if key == Qt.Key.Key_Escape and self._handle_escape():
                 return True
             if watched is self._commits_table:
                 if key in (
@@ -2533,7 +2525,7 @@ class MainWindow(QMainWindow):
                     return True
         return super().eventFilter(watched, event)
 
-    def _handle_escape(self, watched: QWidget) -> bool:
+    def _handle_escape(self) -> bool:
         """Esc: fecha popup de branches ou o detalhe do commit."""
         popup = self._branch_popup
         if popup is not None and popup.isVisible():
@@ -2547,7 +2539,7 @@ class MainWindow(QMainWindow):
         return False
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() == Qt.Key.Key_Escape and self._handle_escape(self):
+        if event.key() == Qt.Key.Key_Escape and self._handle_escape():
             event.accept()
             return
         super().keyPressEvent(event)
