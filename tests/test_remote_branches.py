@@ -73,13 +73,18 @@ def test_checkout_remote_branch_checks_out_existing_local_branch(
         "--remotes",
         "--format=%(refname:short)",
     )
+    check_name = ("git", "check-ref-format", "--branch", "topic")
     local_refs = ("git", "branch", "--format=%(refname:short)")
+    checkout = ("git", "checkout", "topic")
     calls = _mock_git(
         monkeypatch,
         {
             remote_refs: _completed(["git", "branch"], stdout=b"origin/topic\n"),
+            check_name: _completed(
+                ["git", "check-ref-format"], stdout=b"topic\n"
+            ),
             local_refs: _completed(["git", "branch"], stdout=b"topic\nmain\n"),
-            ("git", "checkout", "topic"): _completed(["git", "checkout"]),
+            checkout: _completed(["git", "checkout"]),
         },
     )
     service = GitService()
@@ -89,7 +94,7 @@ def test_checkout_remote_branch_checks_out_existing_local_branch(
 
     # Assert - select the existing local branch without creating a duplicate.
     assert local_branch == "topic"
-    assert calls == [remote_refs, local_refs, ("git", "checkout", "topic")]
+    assert calls == [remote_refs, check_name, local_refs, checkout]
 
 
 def test_checkout_remote_branch_creates_tracking_branch_when_missing(
