@@ -159,6 +159,9 @@ class RepositoryInfo:
     head_hash: str | None
     is_detached: bool
     principal_branch: str | None = None
+    upstream: str | None = None
+    ahead: int = 0
+    behind: int = 0
 
     @property
     def branch_label(self) -> str:

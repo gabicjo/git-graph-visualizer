@@ -91,6 +91,7 @@ class GitService:
         is_detached = branch is None and head_hash is not None
         current_branch = branch.strip() if branch else None
 
+        upstream, ahead, behind = self._upstream_status(root, current_branch)
         return RepositoryInfo(
             root=root,
             name=root.name or str(root),
@@ -98,6 +99,9 @@ class GitService:
             head_hash=head_hash.strip() if head_hash else None,
             is_detached=is_detached,
             principal_branch=self._principal_branch(root, current_branch),
+            upstream=upstream,
+            ahead=ahead,
+            behind=behind,
         )
 
     def list_branches(self, root: Path) -> tuple[str, ...]:
@@ -547,6 +551,41 @@ class GitService:
 
     def _local_branch_names(self, root: Path) -> set[str]:
         return set(self.list_branches(root))
+
+    def _upstream_status(
+        self, root: Path, current_branch: str | None
+    ) -> tuple[str | None, int, int]:
+        """Resolve upstream e contagens usando somente refs locais."""
+        if current_branch is None:
+            return None, 0, 0
+        upstream = self._run_optional(
+            root,
+            [
+                "rev-parse",
+                "--abbrev-ref",
+                "--symbolic-full-name",
+                "@{u}",
+            ],
+        )
+        if upstream is None or not upstream.strip():
+            return None, 0, 0
+
+        upstream_name = upstream.strip()
+        counts = self._run_optional(
+            root,
+            ["rev-list", "--left-right", "--count", f"HEAD...{upstream_name}"],
+        )
+        if counts is None:
+            return upstream_name, 0, 0
+
+        fields = counts.split()
+        if len(fields) != 2:
+            return upstream_name, 0, 0
+        try:
+            ahead, behind = int(fields[0]), int(fields[1])
+        except ValueError:
+            return upstream_name, 0, 0
+        return upstream_name, max(ahead, 0), max(behind, 0)
 
     def _principal_branch(
         self, root: Path, current_branch: str | None
