@@ -148,7 +148,24 @@ class MainWindow(QMainWindow):
 
         root_layout.addLayout(self._build_header())
         root_layout.addWidget(self._build_empty_state(), stretch=1)
-        root_layout.addWidget(self._build_content(), stretch=1)
+
+        # Rolagem externa: a janela pode encolher abaixo da altura
+        # mínima do conteúdo (ex.: tabela + detalhe do commit), sem
+        # estourar a tela. O cabeçalho fica fixo no topo.
+        content_scroll = QScrollArea(central)
+        content_scroll.setObjectName("ContentScroll")
+        content_scroll.setWidgetResizable(True)
+        content_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        content_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        content_scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        content_scroll.setWidget(self._build_content())
+        content_scroll.setVisible(False)
+        self._content_scroll = content_scroll
+        root_layout.addWidget(content_scroll, stretch=1)
 
         self._refresh_repository_shortcuts()
         self._install_keyboard_shortcuts()
@@ -854,6 +871,7 @@ class MainWindow(QMainWindow):
         self._refresh_button.setEnabled(True)
         self._empty_state.setVisible(False)
         self._content.setVisible(True)
+        self._content_scroll.setVisible(True)
         self._populate_status(snapshot.changes)
         restored = self._populate_commits(snapshot.commits)
         if not restored:

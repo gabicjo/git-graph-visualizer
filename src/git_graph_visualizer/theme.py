@@ -118,6 +118,11 @@ QDialog#SettingsDialog {{
     color: {TEXT};
 }}
 
+QScrollArea#ContentScroll, QScrollArea#ContentScroll > QWidget > QWidget {{
+    background: transparent;
+    border: none;
+}}
+
 QDialog#SettingsDialog QLabel {{
     background-color: transparent;
     color: {TEXT};
