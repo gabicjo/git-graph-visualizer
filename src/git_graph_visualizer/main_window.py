@@ -274,7 +274,7 @@ class MainWindow(QMainWindow):
             "Selecionar pasta de um repositório Git (Ctrl+O)"
         )
         self._select_menu = QMenu(self._select_button)
-        self._select_button.clicked.connect(self._select_repository)
+        self._select_button.clicked.connect(self._on_select_button_clicked)
 
         layout.addWidget(self._repo_name_label)
         layout.addWidget(self._branch_button)
@@ -796,6 +796,18 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Ações
     # ------------------------------------------------------------------
+    def _on_select_button_clicked(self) -> None:
+        """Clique no [ Selecionar pasta… ] respeitando o menu de recentes.
+
+        Com o menu anexado o Qt já o exibe ao pressionar o botão e
+        mesmo assim emite ``clicked`` no soltar; abrir o diálogo aqui
+        fecharia o menu antes de o usuário escolher um recente. Sem
+        menu (nenhum recente), o clique abre o diálogo direto.
+        """
+        if self._select_button.menu() is not None:
+            return
+        self._select_repository()
+
     def _select_repository(self) -> None:
         start = str(self._current_path or Path.home())
         selected = QFileDialog.getExistingDirectory(
