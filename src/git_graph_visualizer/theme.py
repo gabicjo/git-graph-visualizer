@@ -344,6 +344,19 @@ QLabel#TotalRemoved {{
     font-weight: 700;
 }}
 
+QFrame#DiffPanel {{
+    background-color: {BG};
+    border: 1px solid {BORDER};
+}}
+
+QPlainTextEdit#DiffView {{
+    background-color: transparent;
+    border: none;
+    padding: 4px;
+    selection-background-color: {accent};
+    selection-color: #FFFFFF;
+}}
+
 QFrame#CommitComposer {{
     border-top: 1px solid {BORDER};
     background-color: transparent;

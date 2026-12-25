@@ -22,7 +22,17 @@ from PySide6.QtCore import (
     Qt,
     QThreadPool,
 )
-from PySide6.QtGui import QColor, QFont, QKeyEvent, QKeySequence, QShortcut
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QKeyEvent,
+    QKeySequence,
+    QMouseEvent,
+    QShortcut,
+    QTextBlockFormat,
+    QTextCharFormat,
+    QTextCursor,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -41,6 +51,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -72,6 +83,8 @@ from .theme import (
     BORDER,
     KIND_TEXT_COLORS,
     MONO_FONT,
+    SELECTED,
+    TEXT,
     TEXT_FAINT,
     TEXT_MUTED,
     accent_text_color,
@@ -85,6 +98,13 @@ _T = TypeVar("_T")
 # (e o desenho do grafo) em repositórios gigantes.
 MAX_LOAD_ALL_COMMITS = 5000
 
+# Diff de arquivo: quantas linhas renderizar de cada vez e altura
+# (px) do visualizador e da lista de arquivos do detalhe.
+MAX_DIFF_LINES = 2000
+DIFF_VISIBLE_LINES = 14
+DIFF_VIEW_DEFAULT_HEIGHT = 200
+DIFF_VIEW_MAX_HEIGHT = 560
+
 # Símbolo exibido no início de cada arquivo, por tipo de mudança.
 KIND_SYMBOLS: dict[ChangeKind, str] = {
     ChangeKind.ADDED: "+",
@@ -95,6 +115,13 @@ KIND_SYMBOLS: dict[ChangeKind, str] = {
     ChangeKind.UNTRACKED: "?",
     ChangeKind.UNKNOWN: "!",
 }
+
+
+def _with_alpha(color: str, alpha: float) -> QColor:
+    """QColor de ``color`` com transparência ``alpha`` (0..1)."""
+    result = QColor(color)
+    result.setAlphaF(alpha)
+    return result
 
 
 def _readable_text_color(background: str) -> str:
@@ -142,6 +169,11 @@ class MainWindow(QMainWindow):
         self._snapshot_loading = False
         self._commits_request_id = 0
         self._detail_request_id = 0
+        self._detail_commit_hash = ""
+        self._diff_expanded: dict[CommitFileChange, QListWidgetItem] = {}
+        self._change_items: dict[CommitFileChange, QListWidgetItem] = {}
+        self._file_diff_request_seq = 0
+        self._file_diff_generation = 0
         self._active_task_signals: set[TaskSignals] = set()
 
         self._config = (
@@ -2356,6 +2388,15 @@ class MainWindow(QMainWindow):
         )
 
     def eventFilter(self, watched: QWidget, event: QEvent) -> bool:
+        if (
+            event.type() == QEvent.Type.MouseButtonPress
+            and isinstance(event, QMouseEvent)
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            change = getattr(watched, "_diff_change", None)
+            if isinstance(change, CommitFileChange):
+                self._toggle_commit_file_diff(change)
+                return True
         if event.type() == QEvent.Type.KeyPress and isinstance(
             event, QKeyEvent
         ):
@@ -2558,6 +2599,7 @@ class MainWindow(QMainWindow):
         self._closing_commit_detail = True
         try:
             self._set_commit_detail_open(False)
+            self._reset_commit_file_diffs()
             self._commit_files_list.clear()
             self._detail_subject_label.clear()
             self._detail_subject_label.setToolTip("")
@@ -2618,6 +2660,7 @@ class MainWindow(QMainWindow):
         root = self._snapshot.info.root
         self._detail_request_id += 1
         request_id = self._detail_request_id
+        self._detail_commit_hash = commit.hash
         self._set_commit_detail_open(True)
 
         self._detail_subject_label.setText(commit.subject)
@@ -2629,6 +2672,7 @@ class MainWindow(QMainWindow):
         self._detail_total_added_label.setVisible(False)
         self._detail_total_removed_label.setVisible(False)
         self._detail_files_chip.setVisible(False)
+        self._reset_commit_file_diffs()
         self._commit_files_list.clear()
         self._commit_files_list.setVisible(False)
         self._detail_empty_label.setText(
@@ -2674,6 +2718,7 @@ class MainWindow(QMainWindow):
         self._detail_total_added_label.setVisible(False)
         self._detail_total_removed_label.setVisible(False)
         self._detail_files_chip.setVisible(False)
+        self._reset_commit_file_diffs()
         self._commit_files_list.clear()
         self._commit_files_list.setVisible(False)
         self._detail_empty_label.setVisible(False)
@@ -2685,6 +2730,7 @@ class MainWindow(QMainWindow):
         changes: tuple[CommitFileChange, ...],
     ) -> None:
         """Preenche o painel com o diff já lido (thread da interface)."""
+        self._detail_commit_hash = commit.hash
         total_added = sum(c.additions or 0 for c in changes)
         total_removed = sum(c.deletions or 0 for c in changes)
 
@@ -2703,6 +2749,7 @@ class MainWindow(QMainWindow):
         )
         self._detail_files_chip.setVisible(True)
 
+        self._reset_commit_file_diffs()
         self._commit_files_list.clear()
         has_changes = bool(changes)
         self._commit_files_list.setVisible(has_changes)
@@ -2751,9 +2798,13 @@ class MainWindow(QMainWindow):
             if change.is_binary
             else f"+{change.additions} / -{change.deletions} linhas"
         )
-        item.setToolTip(f"{change.display_path}\n{lines_tooltip}")
+        item.setToolTip(
+            f"{change.display_path}\n{lines_tooltip}\n"
+            "Clique para expandir/recolher o diff"
+        )
         item.setData(Qt.ItemDataRole.UserRole, change)
         self._commit_files_list.addItem(item)
+        self._change_items[change] = item
         self._commit_files_list.setItemWidget(
             item, self._make_commit_change_row(change)
         )
@@ -2764,9 +2815,16 @@ class MainWindow(QMainWindow):
         row = QWidget(self._commit_files_list)
         row.setObjectName("ChangeRow")
         row.setProperty("changeKind", kind.value)
+        row.setCursor(Qt.CursorShape.PointingHandCursor)
         layout = QHBoxLayout(row)
         layout.setContentsMargins(6, 3, 6, 3)
         layout.setSpacing(10)
+
+        chevron = QLabel("▸", row)
+        chevron.setObjectName("DiffChevron")
+        chevron.setFixedWidth(14)
+        chevron.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        chevron.setStyleSheet(f"color: {TEXT_FAINT};")
 
         badge = QLabel(KIND_SYMBOLS[kind], row)
         badge.setObjectName("StatusBadge")
@@ -2783,6 +2841,11 @@ class MainWindow(QMainWindow):
                 f"color: {KIND_TEXT_COLORS[ChangeKind.MODIFIED]};"
             )
 
+        for clickable in (row, chevron, badge, path_label):
+            clickable._diff_change = change  # type: ignore[attr-defined]
+            clickable.installEventFilter(self)
+
+        layout.addWidget(chevron)
         layout.addWidget(badge)
         layout.addWidget(path_label, stretch=1)
 
@@ -2820,3 +2883,297 @@ class MainWindow(QMainWindow):
             )
         label.setStyleSheet(f"color: {color};")
         return label
+
+    # ------------------------------------------------------------------
+    # Diff unificado de um arquivo do commit (expansão sob demanda)
+    # ------------------------------------------------------------------
+    def _reset_commit_file_diffs(self) -> None:
+        """Recolhe todos os arquivos expandidos e invalida pedidos em voo."""
+        self._file_diff_generation += 1
+        self._diff_expanded.clear()
+        self._change_items.clear()
+        self._update_commit_files_list_height()
+
+    def _update_commit_files_list_height(self) -> None:
+        """A lista cresce quando algum diff está aberto; senão fica compacta."""
+        if not hasattr(self, "_commit_files_list"):
+            return
+        self._commit_files_list.setMaximumHeight(
+            DIFF_VIEW_MAX_HEIGHT
+            if self._diff_expanded
+            else DIFF_VIEW_DEFAULT_HEIGHT
+        )
+
+    def _set_commit_file_expanded_marker(
+        self, item: QListWidgetItem, expanded: bool
+    ) -> None:
+        row = self._commit_files_list.itemWidget(item)
+        if row is None:
+            return
+        chevron = row.findChild(QLabel, "DiffChevron")
+        if chevron is not None:
+            chevron.setText("▾" if expanded else "▸")
+
+    def _toggle_commit_file_diff(self, change: CommitFileChange) -> None:
+        item = self._change_items.get(change)
+        if item is None:
+            return
+        if change in self._diff_expanded:
+            self._collapse_commit_file_diff(change)
+        else:
+            self._expand_commit_file_diff(change, item)
+
+    def _collapse_commit_file_diff(self, change: CommitFileChange) -> None:
+        diff_item = self._diff_expanded.pop(change, None)
+        if diff_item is not None:
+            row = self._commit_files_list.row(diff_item)
+            if row >= 0:
+                self._commit_files_list.takeItem(row)
+        item = self._change_items.get(change)
+        if item is not None:
+            self._set_commit_file_expanded_marker(item, False)
+        self._update_commit_files_list_height()
+
+    def _expand_commit_file_diff(
+        self, change: CommitFileChange, item: QListWidgetItem
+    ) -> None:
+        """Abre o diff do arquivo logo abaixo da linha e busca sob demanda."""
+        if self._snapshot is None or not self._detail_commit_hash:
+            return
+        root = self._snapshot.info.root
+        commit_hash = self._detail_commit_hash
+        row = self._commit_files_list.row(item)
+        if row < 0:
+            return
+
+        diff_item = QListWidgetItem()
+        diff_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        self._commit_files_list.insertItem(row + 1, diff_item)
+
+        container = QFrame(self._commit_files_list)
+        container.setObjectName("DiffPanel")
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(30, 6, 8, 8)
+        layout.setSpacing(4)
+        loading = QLabel("Carregando diff…", container)
+        loading.setObjectName("Faint")
+        layout.addWidget(loading)
+        self._commit_files_list.setItemWidget(diff_item, container)
+        diff_item.setSizeHint(QSize(0, 48))
+
+        self._diff_expanded[change] = diff_item
+        self._set_commit_file_expanded_marker(item, True)
+        self._update_commit_files_list_height()
+        self._commit_files_list.scrollToItem(item)
+
+        self._file_diff_request_seq += 1
+        request_id = self._file_diff_request_seq
+        generation = self._file_diff_generation
+
+        def still_current() -> bool:
+            return (
+                generation == self._file_diff_generation
+                and self._snapshot is not None
+                and self._snapshot.info.root == root
+                and self._diff_expanded.get(change) is diff_item
+            )
+
+        def handle_success(_rid: int, text: str) -> None:
+            if still_current():
+                self._render_commit_file_diff(
+                    change, container, diff_item, text
+                )
+
+        def handle_failure(_rid: int, exc: Exception) -> None:
+            if still_current():
+                self._show_commit_file_diff_message(
+                    container,
+                    diff_item,
+                    f"Não foi possível carregar o diff: {exc}",
+                )
+
+        self._start_background_task(
+            request_id,
+            lambda: self._service.commit_file_diff(root, commit_hash, change),
+            handle_success,
+            handle_failure,
+        )
+
+    @staticmethod
+    def _clear_diff_container(container: QWidget) -> QVBoxLayout:
+        layout = container.layout()
+        while layout is not None and layout.count():
+            child = layout.takeAt(0)
+            widget = child.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        return layout
+
+    def _sync_diff_item_size(
+        self, diff_item: QListWidgetItem, container: QWidget
+    ) -> None:
+        layout = container.layout()
+        if layout is not None:
+            layout.activate()
+        container.adjustSize()
+        diff_item.setSizeHint(
+            QSize(0, max(48, container.sizeHint().height()))
+        )
+
+    def _show_commit_file_diff_message(
+        self,
+        container: QWidget,
+        diff_item: QListWidgetItem,
+        message: str,
+    ) -> None:
+        layout = self._clear_diff_container(container)
+        label = QLabel(message, container)
+        label.setObjectName("Faint")
+        label.setWordWrap(True)
+        if layout is not None:
+            layout.addWidget(label)
+        self._sync_diff_item_size(diff_item, container)
+
+    @staticmethod
+    def _diff_is_binary(change: CommitFileChange, text: str) -> bool:
+        if change.is_binary:
+            return True
+        for line in text.splitlines():
+            if line.startswith("Binary files ") or line == "GIT binary patch":
+                return True
+        return False
+
+    def _render_commit_file_diff(
+        self,
+        change: CommitFileChange,
+        container: QWidget,
+        diff_item: QListWidgetItem,
+        text: str,
+    ) -> None:
+        """Desenha o diff unificado em linhas coloridas, com corte seguro."""
+        if self._diff_is_binary(change, text):
+            self._show_commit_file_diff_message(
+                container, diff_item, "binário — sem diff de texto"
+            )
+            return
+        lines = text.splitlines()
+        if not lines:
+            self._show_commit_file_diff_message(
+                container, diff_item, "Sem diferenças de texto."
+            )
+            return
+
+        layout = self._clear_diff_container(container)
+        edit = QPlainTextEdit(container)
+        edit.setObjectName("DiffView")
+        edit.setReadOnly(True)
+        edit.setFrameShape(QFrame.Shape.NoFrame)
+        edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        font = QFont(MONO_FONT, 10)
+        edit.setFont(font)
+        edit.document().setDefaultFont(font)
+        edit.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        edit.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        line_height = edit.fontMetrics().lineSpacing()
+        state = {"shown": min(len(lines), MAX_DIFF_LINES)}
+
+        def apply_height() -> None:
+            visible = max(3, min(state["shown"], DIFF_VISIBLE_LINES))
+            edit.setFixedHeight(visible * line_height + 18)
+
+        self._fill_diff_document(edit, lines, state["shown"])
+        apply_height()
+        if layout is not None:
+            layout.addWidget(edit)
+
+        notice = QLabel("", container)
+        notice.setObjectName("Faint")
+        notice.setWordWrap(True)
+        more_button = QPushButton("[ Mostrar mais ]", container)
+        more_button.setAutoDefault(False)
+        more_button.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        def update_truncation_labels() -> None:
+            remaining = len(lines) - state["shown"]
+            if remaining > 0:
+                extra = min(MAX_DIFF_LINES, remaining)
+                notice.setText(
+                    f"Diff grande: mostrando {state['shown']} de "
+                    f"{len(lines)} linhas."
+                )
+                more_button.setText(f"[ Mostrar mais ] (+{extra})")
+                notice.setVisible(True)
+                more_button.setVisible(True)
+            else:
+                notice.setVisible(False)
+                more_button.setVisible(False)
+
+        def show_more(_checked: bool = False) -> None:
+            state["shown"] = min(
+                len(lines), state["shown"] + MAX_DIFF_LINES
+            )
+            self._fill_diff_document(edit, lines, state["shown"])
+            apply_height()
+            update_truncation_labels()
+            self._sync_diff_item_size(diff_item, container)
+
+        more_button.clicked.connect(show_more)
+        update_truncation_labels()
+        if layout is not None:
+            layout.addWidget(notice)
+            layout.addWidget(
+                more_button, alignment=Qt.AlignmentFlag.AlignLeft
+            )
+        self._sync_diff_item_size(diff_item, container)
+
+    def _fill_diff_document(
+        self, edit: QPlainTextEdit, lines: list[str], shown: int
+    ) -> None:
+        """Preenche ``edit`` com as primeiras ``shown`` linhas coloridas."""
+        document = edit.document()
+        cursor = QTextCursor(document)
+        cursor.beginEditBlock()
+        in_hunk = False
+        for index, line in enumerate(lines[:shown]):
+            if line.startswith("diff --git "):
+                in_hunk = False
+            if line.startswith("@@"):
+                in_hunk = True
+                background: QColor | None = QColor(SELECTED)
+                foreground = QColor(TEXT_MUTED)
+            elif not in_hunk:
+                background = None
+                foreground = QColor(TEXT_FAINT)
+            elif line.startswith("+"):
+                background = _with_alpha(
+                    KIND_TEXT_COLORS[ChangeKind.ADDED], 0.20
+                )
+                foreground = QColor(TEXT)
+            elif line.startswith("-"):
+                background = _with_alpha(
+                    KIND_TEXT_COLORS[ChangeKind.DELETED], 0.20
+                )
+                foreground = QColor(TEXT)
+            elif line.startswith("\\"):
+                background = None
+                foreground = QColor(TEXT_FAINT)
+            else:
+                background = None
+                foreground = QColor(TEXT_MUTED)
+
+            if index > 0:
+                cursor.insertBlock()
+            block_format = QTextBlockFormat()
+            if background is not None:
+                block_format.setBackground(background)
+            char_format = QTextCharFormat()
+            char_format.setForeground(foreground)
+            cursor.setBlockFormat(block_format)
+            cursor.setBlockCharFormat(char_format)
+            cursor.insertText(line if line else " ", char_format)
+        cursor.endEditBlock()

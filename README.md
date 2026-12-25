@@ -28,7 +28,14 @@ nas referências em `inspo/`:
   dentro do próprio card, o diff dele contra o primeiro pai: arquivos
   adicionados/removidos/editados agrupados, com linhas adicionadas
   (verde) e removidas (vermelho) ao lado de cada arquivo e os totais do
-  commit.
+  commit. Clicar numa linha de arquivo expande ali mesmo o diff unificado
+  daquele arquivo no commit, carregado sob demanda: cabeçalhos `@@ ... @@`
+  em cor neutra, adicionadas com fundo verde e prefixo `+`, removidas com
+  fundo vermelho e prefixo `-`, contexto em cinza claro e fonte
+  monoespaçada. Arquivos binários mostram `binário`; renomeações usam
+  origem e destino no `git show`. Diffs com mais de 2.000 linhas são
+  cortados com `[ Mostrar mais ]`. Fechar o detalhe ou selecionar outro
+  commit recolhe todos os arquivos expandidos.
 
 O botão **Atualizar** (ou `F5`) recarrega status e commits manualmente e
 mantém a mesma quantidade de commits já carregada (nunca volta sozinho para
@@ -128,6 +135,6 @@ src/git_graph_visualizer/
 
 ## Fora do escopo da v1
 
-Pull/push, difflines de conteúdo, busca no histórico além do que foi
+Pull/push, busca no histórico além do que foi
 carregado, tema claro. O grafo desenha branches e merges existentes;
 tags/branches aparecem no tooltip da mensagem do commit.

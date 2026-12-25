@@ -259,6 +259,35 @@ class GitService:
             )
         return tuple(changes)
 
+    def commit_file_diff(
+        self, root: Path, commit_hash: str, change: CommitFileChange
+    ) -> str:
+        """Diff unificado de um arquivo num commit (``git show``).
+
+        Em renomeações/cópias passa origem e destino depois de ``--``;
+        o Git então mostra o diff do arquivo renomeado como um só.
+        Lê em bytes para não falhar com conteúdo não-UTF-8.
+        """
+        paths: list[str] = []
+        for path in (change.previous_path, change.path):
+            if path and path not in paths:
+                paths.append(path)
+        raw = self._run_bytes(
+            root,
+            [
+                "show",
+                "--format=",
+                "--patch",
+                "--find-renames",
+                "--no-color",
+                "--no-ext-diff",
+                commit_hash,
+                "--",
+                *paths,
+            ],
+        )
+        return raw.decode("utf-8", errors="replace").lstrip("\r\n")
+
     # ------------------------------------------------------------------
     # Escrita (sempre disparada explicitamente pelo usuário)
     # ------------------------------------------------------------------
