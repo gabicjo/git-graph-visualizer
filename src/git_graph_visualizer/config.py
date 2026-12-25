@@ -45,6 +45,13 @@ def _clean_path(value: object) -> str | None:
     return None
 
 
+def _valid_color(value: object) -> str | None:
+    """Cor ``#RRGGBB`` normalizada (maiúsculas), ou None se inválida."""
+    if isinstance(value, str) and _HEX_RE.match(value):
+        return value.upper()
+    return None
+
+
 @dataclass(frozen=True)
 class AppConfig:
     """Cores configuráveis, último repositório aberto e recentes."""
@@ -58,6 +65,37 @@ class AppConfig:
     commit_page_size: int = DEFAULT_COMMIT_PAGE_SIZE
 
     def __post_init__(self) -> None:
+        # Mesmas limpezas do load_config, valendo para qualquer construção:
+        # uma cor inválida quebraria o tema, não só a leitura do JSON.
+        object.__setattr__(
+            self,
+            "app_primary",
+            _valid_color(self.app_primary) or DEFAULT_APP_PRIMARY,
+        )
+        object.__setattr__(
+            self,
+            "graph_primary",
+            _valid_color(self.graph_primary) or DEFAULT_GRAPH_PRIMARY,
+        )
+        if isinstance(self.graph_secondary, (list, tuple)):
+            object.__setattr__(
+                self,
+                "graph_secondary",
+                tuple(
+                    color
+                    for item in self.graph_secondary
+                    if (color := _valid_color(item)) is not None
+                ),
+            )
+        else:
+            object.__setattr__(
+                self, "graph_secondary", DEFAULT_GRAPH_SECONDARY
+            )
+        object.__setattr__(
+            self,
+            "editor",
+            self.editor.strip() if isinstance(self.editor, str) else "",
+        )
         object.__setattr__(
             self,
             "commit_page_size",
@@ -121,12 +159,6 @@ class AppConfig:
 def config_path() -> Path:
     """Caminho do arquivo de configuração do usuário."""
     return Path.home() / ".config" / "git-graph-visualizer" / "config.json"
-
-
-def _valid_color(value: object) -> str | None:
-    if isinstance(value, str) and _HEX_RE.match(value):
-        return value.upper()
-    return None
 
 
 def load_config(path: Path | None = None) -> AppConfig:
