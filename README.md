@@ -89,6 +89,14 @@ uma nova branch já selecionada e fazer merge — o popup mostra, num painel
 lateral, as outras branches para mesclar na atual; em conflito, o merge
 para e os arquivos conflitando aparecem no status para resolver e enviar.
 
+No menu de contexto do commit (botão direito) e no detalhe do commit há
+`Reverter este commit…`: com confirmação em dois passos, roda
+`git revert --no-edit <hash>` e cria um commit novo que desfaz o escolhido,
+sem reescrever o histórico. Commits de merge são recusados com mensagem
+clara (escolher o parente com `-m` ainda não é suportado); em conflito, o
+revert para e os arquivos conflitando aparecem no status para resolver e
+enviar o commit pela caixa de mensagem.
+
 ## Requisitos
 
 - [uv](https://docs.astral.sh/uv/) (o projeto é gerenciado com `uv`)

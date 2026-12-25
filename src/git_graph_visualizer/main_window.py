@@ -687,6 +687,16 @@ class MainWindow(QMainWindow):
         self._detail_files_chip.setSizePolicy(
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
+        self._detail_revert_button = QPushButton(
+            "[ Reverter este commit… ]", panel
+        )
+        self._detail_revert_button.setAutoDefault(False)
+        self._detail_revert_button.setToolTip(
+            "Cria um commit novo que desfaz este commit (git revert)"
+        )
+        self._detail_revert_button.clicked.connect(
+            lambda _checked=False: self._revert_current_detail_commit()
+        )
         self._detail_close_button = QPushButton("[ Fechar ]", panel)
         self._detail_close_button.setAutoDefault(False)
         self._detail_close_button.setToolTip(
@@ -703,6 +713,7 @@ class MainWindow(QMainWindow):
         header.addWidget(self._detail_total_added_label)
         header.addWidget(self._detail_total_removed_label)
         header.addWidget(self._detail_files_chip)
+        header.addWidget(self._detail_revert_button)
         header.addWidget(self._detail_close_button)
         layout.addLayout(header)
 
@@ -777,6 +788,7 @@ class MainWindow(QMainWindow):
         add(getattr(self, "_load_more_button", None))
         add(getattr(self, "_load_all_button", None))
         add(getattr(self, "_commit_files_list", None))
+        add(getattr(self, "_detail_revert_button", None))
         add(getattr(self, "_detail_close_button", None))
         for previous, following in itertools.pairwise(chain):
             self.setTabOrder(previous, following)
@@ -2528,10 +2540,20 @@ class MainWindow(QMainWindow):
         checkout.triggered.connect(
             lambda _checked=False: self._checkout_commit_flow(commit)
         )
+        menu.addSeparator()
+        revert = menu.addAction("Reverter este commit…")
+        revert.setEnabled(has_hash)
+        revert.setToolTip(
+            "Cria um commit novo que desfaz este commit (git revert)"
+        )
+        revert.triggered.connect(
+            lambda _checked=False: self._revert_commit_flow(commit)
+        )
         if not has_hash:
             copy_hash.setToolTip("Commit sem hash carregado")
             create_branch.setToolTip("Commit sem hash carregado")
             checkout.setToolTip("Commit sem hash carregado")
+            revert.setToolTip("Commit sem hash carregado")
         menu.exec(self._commits_table.viewport().mapToGlobal(pos))
 
     def _copy_commit_text(self, text: str, label: str) -> None:
@@ -2636,6 +2658,88 @@ class MainWindow(QMainWindow):
 
         self._load_repository(
             root, on_success=show_outcome, on_failure=show_outcome
+        )
+
+    def _revert_current_detail_commit(self) -> None:
+        """[ Reverter este commit… ] do detalhe: age no commit atual."""
+        row_index = self._commits_table.currentRow()
+        if 0 <= row_index < len(self._commits):
+            self._revert_commit_flow(self._commits[row_index])
+
+    def _revert_commit_flow(self, commit: CommitInfo) -> None:
+        """Confirma em dois passos e reverte ``commit`` (git revert)."""
+        if self._snapshot is None:
+            return
+        if len(commit.parents) > 1:
+            QMessageBox.warning(
+                self,
+                "Não é possível reverter um merge",
+                f"O commit {commit.short_hash} ({commit.subject}) é um "
+                "commit de merge.\n\n"
+                "Reverter um merge exige escolher qual parente desfazer "
+                "(git revert -m), o que ainda não é suportado. "
+                "Escolha um commit comum.",
+            )
+            return
+        root = self._snapshot.info.root
+
+        first = QMessageBox.question(
+            self,
+            "Reverter este commit",
+            f"Reverter o commit {commit.short_hash} "
+            f"({commit.subject})?\n\n"
+            "Um commit novo será criado para desfazer as mudanças "
+            "deste commit. O histórico não é reescrito e o commit "
+            "original continua no grafo.",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if first != QMessageBox.StandardButton.Yes:
+            return
+        second = QMessageBox.question(
+            self,
+            "Confirmar revert",
+            f"Confirmar revert de {commit.short_hash} "
+            f"({commit.subject})?\n"
+            "O Git vai criar um commit novo com a reversão.",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if second != QMessageBox.StandardButton.Yes:
+            return
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        error: GitError | None = None
+        new_head = ""
+        try:
+            new_head = self._service.revert_commit(root, commit.hash)
+        except GitError as exc:
+            error = exc
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        def show_revert_outcome(_result: object) -> None:
+            """Mostra o desfecho do revert depois do reload terminar."""
+            if error is not None:
+                QMessageBox.critical(
+                    self,
+                    "Revert não concluído",
+                    f"{error}\n\n"
+                    "Se houve conflitos, eles ficaram marcados nos "
+                    "arquivos: resolva-os e envie o commit pela caixa "
+                    "de mensagem.",
+                )
+                return
+            self._show_commit_hint(
+                f"Revert de {commit.short_hash} concluído "
+                f"(novo commit {new_head[:7]}).",
+                KIND_TEXT_COLORS[ChangeKind.ADDED],
+            )
+
+        self._load_repository(
+            root, on_success=show_revert_outcome, on_failure=show_revert_outcome
         )
 
     def _copy_current_commit(self) -> None:
