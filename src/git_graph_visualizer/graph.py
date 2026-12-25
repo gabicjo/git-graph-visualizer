@@ -44,7 +44,12 @@ LANE_COLORS: tuple[str, ...] = (
 def set_lane_colors(primary: str, secondary: Sequence[str]) -> None:
     """Define a paleta das lanes: cor principal + cores secundárias."""
     global LANE_COLORS
-    LANE_COLORS = (primary, *secondary)
+    # A paleta nunca fica vazia: lane_color usa módulo sobre o tamanho.
+    fallback = LANE_COLORS[0] if LANE_COLORS else "#C6FF33"
+    LANE_COLORS = (
+        primary or fallback,
+        *(color for color in secondary if color),
+    )
 
 
 def lane_color(lane: int) -> str:
