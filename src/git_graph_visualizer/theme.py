@@ -318,8 +318,8 @@ QListWidget#CommitFilesList::item:selected {{
 }}
 
 QFrame#CommitDetail {{
-    border-top: 1px solid {BORDER};
-    background-color: transparent;
+    border: 1px solid {BORDER};
+    background-color: {CARD};
 }}
 
 QLabel#DetailSubject {{

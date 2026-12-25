@@ -60,6 +60,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStackedLayout,
     QTableWidget,
     QTableWidgetItem,
     QToolButton,
@@ -232,8 +233,7 @@ class MainWindow(QMainWindow):
         root_layout.addWidget(self._build_empty_state(), stretch=1)
 
         # Rolagem externa: a janela pode encolher abaixo da altura
-        # mínima do conteúdo (ex.: tabela + detalhe do commit), sem
-        # estourar a tela. O cabeçalho fica fixo no topo.
+        # mínima do conteúdo, sem estourar a tela. O cabeçalho fica fixo no topo.
         content_scroll = QScrollArea(central)
         content_scroll.setObjectName("ContentScroll")
         content_scroll.setWidgetResizable(True)
@@ -385,6 +385,26 @@ class MainWindow(QMainWindow):
         self._refresh_folder_menu()
         self._update_header_layout(self.width())
         return header
+
+    def _update_commit_detail_layout(self) -> None:
+        """Reflow overlay controls to fit the commits table's current width."""
+        if not hasattr(self, "_detail_header_layout") or not hasattr(
+            self, "_detail_actions_layout"
+        ):
+            return
+        width = self._commits_table_host.width()
+        narrow = width < HEADER_BREAKPOINT
+        direction = (
+            QBoxLayout.Direction.TopToBottom
+            if narrow
+            else QBoxLayout.Direction.LeftToRight
+        )
+        self._detail_header_layout.setDirection(direction)
+        self._detail_actions_layout.setDirection(
+            QBoxLayout.Direction.TopToBottom
+            if width < 380
+            else QBoxLayout.Direction.LeftToRight
+        )
 
     def _update_header_layout(self, width: int) -> None:
         """Reflow repository identity before the header gets constrained."""
@@ -578,7 +598,16 @@ class MainWindow(QMainWindow):
         self._graph_delegate.set_focus_color(
             accent_text_color(self._config.app_primary)
         )
-        self._commits_table = CommitsTable(card)
+        self._commits_table_host = QWidget(card)
+        self._commits_table_host.setObjectName("CommitsTableHost")
+        self._commit_overlay_stack = QStackedLayout(
+            self._commits_table_host
+        )
+        self._commit_overlay_stack.setContentsMargins(0, 0, 0, 0)
+        self._commit_overlay_stack.setStackingMode(
+            QStackedLayout.StackingMode.StackAll
+        )
+        self._commits_table = CommitsTable(self._commits_table_host)
         self._commits_table.context_menu_handler = (
             self._show_commit_context_menu
         )
@@ -630,10 +659,18 @@ class MainWindow(QMainWindow):
             selection_model.selectionChanged.connect(
                 self._on_commit_selection_changed
             )
+        self._commit_overlay_stack.addWidget(self._commits_table)
+        self._commit_overlay_stack.setCurrentWidget(self._commits_table)
 
-        layout.addWidget(self._commits_table, stretch=1)
+        self._commit_detail_panel = self._build_commit_detail(
+            self._commits_table_host
+        )
+        self._commit_overlay_stack.addWidget(self._commit_detail_panel)
+        self._commit_detail_panel.hide()
+        self._commits_table_host.installEventFilter(self)
+
+        layout.addWidget(self._commits_table_host, stretch=1)
         layout.addWidget(self._build_commit_pager(card))
-        layout.addWidget(self._build_commit_detail(card))
         return card
 
     def _build_commit_pager(self, parent: QWidget) -> QFrame:
@@ -775,19 +812,29 @@ class MainWindow(QMainWindow):
         return panel
 
     def _build_commit_detail(self, parent: QWidget) -> QFrame:
-        """Painel inferior do card de commits, com o diff do commit clicado."""
+        """Build the closable commit detail overlay above the commits table."""
         panel = QFrame(parent)
         panel.setObjectName("CommitDetail")
+        panel.setMinimumSize(0, 0)
+        panel.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored
+        )
         self._commit_detail_panel = panel
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(0, 10, 0, 0)
+        layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
 
-        header = QHBoxLayout()
+        header = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._detail_header_layout = header
         header_texts = QVBoxLayout()
         header_texts.setSpacing(1)
         self._detail_subject_label = QLabel("", panel)
         self._detail_subject_label.setObjectName("DetailSubject")
+        self._detail_subject_label.setWordWrap(True)
+        self._detail_subject_label.setMinimumWidth(0)
+        self._detail_subject_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         self._detail_branch_label = QLabel("", panel)
         self._detail_branch_label.setObjectName("DetailBranchPill")
         self._detail_branch_label.setVisible(False)
@@ -798,6 +845,7 @@ class MainWindow(QMainWindow):
         subject_row.addStretch(1)
         self._detail_meta_label = QLabel("", panel)
         self._detail_meta_label.setObjectName("DetailMeta")
+        self._detail_meta_label.setWordWrap(True)
         header_texts.addLayout(subject_row)
         header_texts.addWidget(self._detail_meta_label)
 
@@ -805,11 +853,6 @@ class MainWindow(QMainWindow):
         self._detail_total_added_label.setObjectName("TotalAdded")
         self._detail_total_removed_label = QLabel("-0", panel)
         self._detail_total_removed_label.setObjectName("TotalRemoved")
-        self._detail_files_chip = QLabel("", panel)
-        self._detail_files_chip.setObjectName("CountChip")
-        self._detail_files_chip.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-        )
         self._detail_revert_button = QPushButton(
             "[ Revert this commit… ]", panel
         )
@@ -827,17 +870,23 @@ class MainWindow(QMainWindow):
         )
         self._detail_close_button.setVisible(False)
         self._detail_close_button.clicked.connect(
-            lambda _checked=False: self._close_commit_detail(
-                keep_current_cell=True
-            )
+            lambda _checked=False: self._close_commit_detail_from_button()
         )
 
+        totals = QHBoxLayout()
+        totals.setSpacing(8)
+        totals.addWidget(self._detail_total_added_label)
+        totals.addWidget(self._detail_total_removed_label)
+
+        actions = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._detail_actions_layout = actions
+        actions.setSpacing(8)
+        actions.addWidget(self._detail_revert_button)
+        actions.addWidget(self._detail_close_button)
+
         header.addLayout(header_texts, stretch=1)
-        header.addWidget(self._detail_total_added_label)
-        header.addWidget(self._detail_total_removed_label)
-        header.addWidget(self._detail_files_chip)
-        header.addWidget(self._detail_revert_button)
-        header.addWidget(self._detail_close_button)
+        header.addLayout(totals)
+        header.addLayout(actions)
         layout.addLayout(header)
 
         self._commit_files_list = QListWidget(panel)
@@ -2864,6 +2913,11 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, watched: QWidget, event: QEvent) -> bool:
         if (
+            watched is getattr(self, "_commits_table_host", None)
+            and event.type() == QEvent.Type.Resize
+        ):
+            self._update_commit_detail_layout()
+        if (
             event.type() == QEvent.Type.MouseButtonPress
             and isinstance(event, QMouseEvent)
             and event.button() == Qt.MouseButton.LeftButton
@@ -3302,11 +3356,21 @@ class MainWindow(QMainWindow):
         self._commit_detail_open = is_open
         self._commit_detail_panel.setVisible(is_open)
         self._detail_close_button.setVisible(is_open)
+        self._commit_overlay_stack.setCurrentWidget(
+            self._commit_detail_panel if is_open else self._commits_table
+        )
+        if is_open:
+            self._update_commit_detail_layout()
+
+    def _close_commit_detail_from_button(self) -> None:
+        """Close the overlay and return keyboard interaction to the table."""
+        self._close_commit_detail(keep_current_cell=True)
+        self._commits_table.setFocus()
 
     def _close_commit_detail(
         self, *, keep_current_cell: bool = False
     ) -> None:
-        """Recolhe o painel do commit.
+        """Close the overlay and optionally preserve the selected table cell.
 
         Com ``keep_current_cell`` (Esc/[ Fechar ]), a linha atual da
         tabela é mantida para Enter/Espaço reabrirem o mesmo commit.
@@ -3329,7 +3393,6 @@ class MainWindow(QMainWindow):
             self._detail_meta_label.clear()
             self._detail_total_added_label.setVisible(False)
             self._detail_total_removed_label.setVisible(False)
-            self._detail_files_chip.setVisible(False)
             self._detail_empty_label.setVisible(False)
             if (
                 not keep_current_cell
@@ -3393,7 +3456,6 @@ class MainWindow(QMainWindow):
         )
         self._detail_total_added_label.setVisible(False)
         self._detail_total_removed_label.setVisible(False)
-        self._detail_files_chip.setVisible(False)
         self._reset_commit_file_diffs()
         self._commit_files_list.clear()
         self._commit_files_list.setVisible(False)
@@ -3440,7 +3502,6 @@ class MainWindow(QMainWindow):
         )
         self._detail_total_added_label.setVisible(False)
         self._detail_total_removed_label.setVisible(False)
-        self._detail_files_chip.setVisible(False)
         self._reset_commit_file_diffs()
         self._commit_files_list.clear()
         self._commit_files_list.setVisible(False)
@@ -3467,11 +3528,6 @@ class MainWindow(QMainWindow):
         self._detail_total_removed_label.setText(f"-{total_removed}")
         self._detail_total_added_label.setVisible(True)
         self._detail_total_removed_label.setVisible(True)
-        self._detail_files_chip.setText(
-            f"{len(changes)} arquivo" + ("s" if len(changes) != 1 else "")
-        )
-        self._detail_files_chip.setVisible(True)
-
         self._reset_commit_file_diffs()
         self._commit_files_list.clear()
         has_changes = bool(changes)
