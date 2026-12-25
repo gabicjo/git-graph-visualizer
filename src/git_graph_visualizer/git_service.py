@@ -68,6 +68,7 @@ class GitService:
             changes=self.list_changes(info.root),
             commits=self.list_commits(info.root, limit=commit_limit),
             branches=self.list_branches(info.root),
+            total_commits=self.count_commits(info.root),
         )
 
     def resolve_repository(self, path: Path) -> RepositoryInfo:
@@ -154,16 +155,35 @@ class GitService:
             )
         return tuple(changes)
 
+    def count_commits(self, root: Path) -> int:
+        """Total de commits alcançáveis de todas as refs (``rev-list --count``)."""
+        raw = self._run_optional(root, ["rev-list", "--count", "--all"])
+        if raw is None:
+            return 0
+        text = raw.strip()
+        return int(text) if text.isdigit() else 0
+
     def list_commits(
-        self, root: Path, limit: int = DEFAULT_COMMIT_LIMIT
+        self, root: Path, limit: int = DEFAULT_COMMIT_LIMIT, skip: int = 0
     ) -> tuple[CommitInfo, ...]:
-        """Histórico completo (--all, topo-order) até ``limit`` commits."""
+        """Histórico (--all, topo-order) até ``limit`` commits, pulando ``skip``.
+
+        ``skip`` permite paginar em ordem estável: a próxima página continua
+        exatamente onde a anterior parou, sem repetir commits.
+        """
         if self._run_optional(root, ["rev-parse", "--verify", "-q", "HEAD"]) is None:
             return ()  # Repositório ainda sem nenhum commit.
         fmt = "%H%x1f%P%x1f%ct%x1f%s%x1f%D%x1f%an%x1f%ae%x1e"
         raw = self._run(
             root,
-            ["log", "--all", "--topo-order", f"--max-count={limit}", f"--format={fmt}"],
+            [
+                "log",
+                "--all",
+                "--topo-order",
+                f"--max-count={limit}",
+                f"--skip={skip}",
+                f"--format={fmt}",
+            ],
         )
         local_branches = self._local_branch_names(root)
         commits: list[CommitInfo] = []
