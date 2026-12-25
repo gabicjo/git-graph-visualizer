@@ -53,8 +53,13 @@ def _launch(command: list[str], target: Path) -> None:
 
 
 def containing_folder(root: Path, relative_path: str) -> Path:
-    """Pasta que contém ``relative_path`` dentro de ``root``."""
-    folder = (root / relative_path).parent
+    """Pasta que contém ``relative_path`` dentro de ``root``.
+
+    Um diretório não rastreado aparece no status como ``pasta/``: a
+    pasta dele é ele mesmo, não o pai.
+    """
+    target = root / relative_path
+    folder = target if relative_path.endswith("/") else target.parent
     while not folder.exists() and folder != folder.parent:
         folder = folder.parent
     return folder
@@ -75,9 +80,13 @@ def open_file(
     deleted: bool = False,
     editor: str = "",
 ) -> None:
-    """Abre o arquivo no editor; arquivo removido/ausente abre a pasta."""
+    """Abre o arquivo no editor; removido/ausente/diretório abre a pasta."""
     target = root / relative_path
-    if deleted or not target.exists():
+    if (
+        deleted
+        or not target.exists()
+        or (target.is_dir() and not target.is_symlink())
+    ):
         open_folder(root, relative_path)
         return
     _launch(editor_command(editor), target)
