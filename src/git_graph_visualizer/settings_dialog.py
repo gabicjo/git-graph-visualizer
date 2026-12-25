@@ -193,6 +193,10 @@ class SettingsDialog(QDialog):
         def remove() -> None:
             if holder in self._secondary_rows:
                 self._secondary_rows.remove(holder)
+            # Sem isto o botão destruído continuava no filtro de foco.
+            if color_button in self._color_buttons:
+                self._color_buttons.remove(color_button)
+            color_button.removeEventFilter(self)
             row_widget.setParent(None)
             row_widget.deleteLater()
 
