@@ -73,6 +73,7 @@ class GraphRow:
         is_head: True se o commit é o HEAD (ponto vazado).
         branch_label: Nome da branch dona do commit, ou ``None`` para
             commits da branch principal/desconhecidos.
+        tags: Tags que apontam para o commit (metadados, não lanes).
     """
 
     hash: str
@@ -83,6 +84,7 @@ class GraphRow:
     active_after: tuple[bool, ...]
     is_head: bool = False
     branch_label: str | None = None
+    tags: tuple[str, ...] = ()
 
     @property
     def lane_count(self) -> int:
@@ -202,6 +204,7 @@ def layout_graph(
                 active_after=tuple(expected is not None for expected in lanes),
                 is_head=commit.is_head,
                 branch_label=lane_label,
+                tags=commit.tags,
             )
         )
 

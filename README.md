@@ -29,7 +29,11 @@ nas referências em `inspo/`:
   por ela) e período (data inicial/final); todos se combinam. O contador
   mostra `N de M commits` e `[ Limpar ]` restaura a lista completa;
   o grafo é recalculado sobre os commits filtrados. O autor aparece no
-  tooltip da mensagem e no detalhe do commit. Clicar num commit abre,
+  tooltip da mensagem e no detalhe do commit. Tags que apontam para um
+  commit aparecem como etiquetas em contorno (`tag: nome`) ao lado da
+  mensagem, com estilo distinto das pills de branch, e também no
+  detalhe e no tooltip; elas são metadados do commit e não mudam as
+  lanes ou curvas do grafo. Clicar num commit abre,
   dentro do próprio card, o diff dele contra o primeiro pai: arquivos
   adicionados/removidos/editados agrupados, com linhas adicionadas
   (verde) e removidas (vermelho) ao lado de cada arquivo e os totais do
@@ -166,4 +170,5 @@ src/git_graph_visualizer/
 
 Push e busca no histórico além do que foi
 carregado, tema claro. O grafo desenha branches e merges existentes;
-tags/branches aparecem no tooltip da mensagem do commit.
+branches aparecem no tooltip da mensagem do commit e tags aparecem na
+linha do commit, no tooltip e no detalhe.

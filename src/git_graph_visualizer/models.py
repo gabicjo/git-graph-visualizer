@@ -85,6 +85,7 @@ class CommitInfo:
         refs: Nomes de refs limpos (branches, tags, remotos) que apontam
             para o commit, sem os prefixos ``HEAD ->``/``tag:``.
         branches: Nomes das branches locais que apontam para o commit.
+        tags: Nomes das tags que apontam para o commit.
         is_head: True se este commit é o HEAD atual.
         author_name: Nome do autor (``%an``).
         author_email: E-mail do autor (``%ae``).
@@ -97,6 +98,7 @@ class CommitInfo:
     refs: tuple[str, ...] = ()
     is_head: bool = False
     branches: tuple[str, ...] = ()
+    tags: tuple[str, ...] = ()
     author_name: str = ""
     author_email: str = ""
 

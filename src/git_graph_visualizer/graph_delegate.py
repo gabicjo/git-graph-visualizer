@@ -272,20 +272,39 @@ class CommitMessageDelegate(QStyledItemDelegate):
 
         metrics = QFontMetrics(option.font)
         available = rect.width() - 2 * self._PADDING
-        branch = row.branch_label
 
         pill_font = QFont(option.font)
         pill_font.setPointSize(9)
         pill_font.setBold(True)
         pill_metrics = QFontMetrics(pill_font)
-        pill_width = 0
-        text_available = available
+        tag_font = QFont(option.font)
+        tag_font.setPointSize(9)
+        tag_metrics = QFontMetrics(tag_font)
+
+        # Pills: branch (preenchida) e tags (contorno na cor secundária).
+        # Tags são metadados do commit e não afetam as lanes do grafo.
+        pills: list[tuple[str, bool, int]] = []
+        reserved = 0
+        branch = row.branch_label
         if branch:
-            pill_width = (
+            width = (
                 pill_metrics.horizontalAdvance(branch)
                 + 2 * self._PILL_PADDING_X
             )
-            text_available = available - pill_width - self._GAP
+            pills.append((branch, True, width))
+            reserved = width
+        for tag in row.tags:
+            label = f"tag: {tag}"
+            width = (
+                tag_metrics.horizontalAdvance(label)
+                + 2 * self._PILL_PADDING_X
+            )
+            gap = self._GAP if pills else 0
+            if pills and available - reserved - gap - width < 60:
+                break
+            pills.append((label, False, width))
+            reserved += gap + width
+        text_available = available - (reserved + self._GAP if pills else 0)
 
         elided = metrics.elidedText(
             text,
@@ -305,25 +324,35 @@ class CommitMessageDelegate(QStyledItemDelegate):
             elided,
         )
 
-        if branch and pill_width:
-            pill_color = QColor(lane_color(row.lane))
-            pill_x = text_rect.right() + 1 + self._GAP
+        pill_x = text_rect.right() + 1 + self._GAP
+        for label, is_branch, width in pills:
             pill_rect = QRectF(
                 pill_x,
                 rect.center().y() - self._PILL_HEIGHT / 2,
-                pill_width,
+                width,
                 self._PILL_HEIGHT,
             )
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(pill_color)
-            painter.drawRect(pill_rect)
-            painter.setFont(pill_font)
-            painter.setPen(QColor(readable_text_color(lane_color(row.lane))))
+            if is_branch:
+                pill_color = QColor(lane_color(row.lane))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(pill_color)
+                painter.drawRect(pill_rect)
+                painter.setFont(pill_font)
+                painter.setPen(
+                    QColor(readable_text_color(lane_color(row.lane)))
+                )
+            else:
+                painter.setPen(QPen(QColor(ACCENT_TEXT), 1))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(pill_rect.adjusted(0.5, 0.5, -0.5, -0.5))
+                painter.setFont(tag_font)
+                painter.setPen(QColor(ACCENT_TEXT))
             painter.drawText(
                 pill_rect,
                 Qt.AlignmentFlag.AlignCenter,
-                branch,
+                label,
             )
+            pill_x += width + self._GAP
 
         _draw_focus_rect(painter, option, self._focus_color)
         painter.restore()

@@ -102,6 +102,7 @@ from .opener import (
 )
 from .settings_dialog import SettingsDialog
 from .theme import (
+    ACCENT_TEXT,
     BORDER,
     KIND_TEXT_COLORS,
     MONO_FONT,
@@ -976,10 +977,14 @@ class MainWindow(QMainWindow):
         self._detail_branch_label = QLabel("", panel)
         self._detail_branch_label.setObjectName("DetailBranchPill")
         self._detail_branch_label.setVisible(False)
+        self._detail_tags_label = QLabel("", panel)
+        self._detail_tags_label.setObjectName("DetailTagPill")
+        self._detail_tags_label.setVisible(False)
         subject_row = QHBoxLayout()
         subject_row.setSpacing(8)
         subject_row.addWidget(self._detail_subject_label)
         subject_row.addWidget(self._detail_branch_label)
+        subject_row.addWidget(self._detail_tags_label)
         subject_row.addStretch(1)
         self._detail_meta_label = QLabel("", panel)
         self._detail_meta_label.setObjectName("DetailMeta")
@@ -3047,6 +3052,8 @@ class MainWindow(QMainWindow):
                 message_tooltip += f"\n\nAutor: {commit.author_label}"
             if rows[index].branch_label:
                 message_tooltip += f"\n\nBranch: {rows[index].branch_label}"
+            if commit.tags:
+                message_tooltip += f"\n\nTags: {', '.join(commit.tags)}"
             if commit.refs:
                 message_tooltip += f"\nRefs: {', '.join(commit.refs)}"
             message_item.setToolTip(message_tooltip)
@@ -3598,6 +3605,8 @@ class MainWindow(QMainWindow):
             self._detail_subject_label.setToolTip("")
             self._detail_branch_label.clear()
             self._detail_branch_label.setVisible(False)
+            self._detail_tags_label.clear()
+            self._detail_tags_label.setVisible(False)
             self._detail_meta_label.clear()
             self._detail_total_added_label.setVisible(False)
             self._detail_total_removed_label.setVisible(False)
@@ -3635,6 +3644,26 @@ class MainWindow(QMainWindow):
         )
         self._detail_branch_label.setVisible(True)
 
+    def _set_detail_tags(self, commit: CommitInfo) -> None:
+        """Mostra as tags do commit ao lado do assunto, em contorno."""
+        tags = getattr(commit, "tags", ())
+        if not tags:
+            self._detail_tags_label.clear()
+            self._detail_tags_label.setVisible(False)
+            return
+        self._detail_tags_label.setText(
+            " ".join(f"tag: {tag}" for tag in tags)
+        )
+        self._detail_tags_label.setToolTip(
+            "Tags que apontam para este commit: " + ", ".join(tags)
+        )
+        self._detail_tags_label.setStyleSheet(
+            f"color: {ACCENT_TEXT};"
+            f" border: 1px solid {ACCENT_TEXT};"
+            " font-size: 11px; padding: 2px 6px;"
+        )
+        self._detail_tags_label.setVisible(True)
+
     def _populate_commit_detail(
         self, commit: CommitInfo, graph_row: GraphRow | None = None
     ) -> None:
@@ -3659,6 +3688,7 @@ class MainWindow(QMainWindow):
         self._detail_subject_label.setText(commit.subject)
         self._detail_subject_label.setToolTip(commit.subject)
         self._set_detail_branch_pill(graph_row)
+        self._set_detail_tags(commit)
         self._detail_meta_label.setText(
             self._commit_detail_meta(commit)
         )
@@ -3702,6 +3732,8 @@ class MainWindow(QMainWindow):
         """Erro de leitura do diff dentro do próprio painel."""
         self._detail_commit_hash = ""
         self._detail_branch_label.setVisible(False)
+        self._detail_tags_label.clear()
+        self._detail_tags_label.setVisible(False)
         self._detail_subject_label.setText("Diff indisponível")
         self._detail_subject_label.setToolTip("")
         self._detail_meta_label.setText(
@@ -3729,6 +3761,7 @@ class MainWindow(QMainWindow):
         self._detail_subject_label.setText(commit.subject)
         self._detail_subject_label.setToolTip(commit.subject)
         self._set_detail_branch_pill(graph_row)
+        self._set_detail_tags(commit)
         self._detail_meta_label.setText(
             self._commit_detail_meta(commit)
         )
