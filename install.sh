@@ -84,15 +84,18 @@ exec "$INSTALL_DIR/venv/bin/$APP" "\$@"
 EOF
 chmod +x "$BIN/$APP"
 
-# 5. Atalho no menu de aplicativos
+# 5. Ícone (versão arredondada) e atalho no menu de aplicativos
 APPS_DIR="$SHARE/applications"
-mkdir -p "$APPS_DIR"
+ICONS_DIR="$SHARE/icons/hicolor/512x512/apps"
+mkdir -p "$APPS_DIR" "$ICONS_DIR"
+cp "$SRC/assets/icon.png" "$ICONS_DIR/$APP.png"
 cat > "$APPS_DIR/$APP.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Git Graph Visualizer
 Comment=Visualizador de repositórios Git locais
 Exec=$BIN/$APP
+Icon=$APP
 Terminal=false
 Categories=Development;
 EOF
