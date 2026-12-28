@@ -89,13 +89,16 @@ APPS_DIR="$SHARE/applications"
 ICONS_DIR="$SHARE/icons/hicolor/512x512/apps"
 mkdir -p "$APPS_DIR" "$ICONS_DIR"
 cp "$SRC/assets/icon.png" "$ICONS_DIR/$APP.png"
+# Icon com caminho absoluto: por nome, o KIconLoader do KDE degrada
+# "git-graph-visualizer" até "git" e exibe o logo do Git do tema ativo
+# (ex.: kora) em vez do ícone do app instalado no hicolor.
 cat > "$APPS_DIR/$APP.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Git Graph Visualizer
 Comment=Visualizador de repositórios Git locais
 Exec=$BIN/$APP
-Icon=$APP
+Icon=$ICONS_DIR/$APP.png
 Terminal=false
 Categories=Development;
 EOF
