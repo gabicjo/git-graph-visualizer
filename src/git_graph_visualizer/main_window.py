@@ -433,8 +433,10 @@ class MainWindow(QMainWindow):
         self._branch_label.setObjectName("BranchName")
         self._branch_label.setWordWrap(True)
         self._branch_label.setMinimumWidth(0)
+        # Preferred (não Ignored): com Ignored, o sizeHint do _branch_info
+        # ignorava o nome da branch e a label colapsava a 0px no header largo.
         self._branch_label.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
         )
         self._branch_button = QPushButton("▾", self._branch_info)
         self._branch_button.setObjectName("BranchPill")

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QPoint, QRect
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QApplication, QBoxLayout
 
 from git_graph_visualizer.config import AppConfig
@@ -108,4 +109,33 @@ def test_wide_header_keeps_repository_identity_in_one_row(
     assert identity_direction == QBoxLayout.Direction.LeftToRight
     assert window._menu_button.isVisible()
     assert window._menu_button.accessibleName()
+    window.close()
+
+
+@pytest.mark.parametrize("width", [600, 960, 1280])
+def test_wide_header_keeps_branch_name_visible_with_real_width(
+    qapp: QApplication, width: int
+) -> None:
+    # Arrange - wide header with a current branch shown.
+    del qapp
+    window = MainWindow(service=SimpleNamespace(), config=AppConfig())
+    window.resize(width, 600)
+    window._branch_label.setText("feature/branch-name")
+    window._branch_info.setVisible(True)
+    window.show()
+    QApplication.processEvents()
+
+    # Act - measure the branch label in the wide (single-row) identity layout.
+    text_width = QFontMetrics(
+        window._branch_label.font()
+    ).horizontalAdvance(window._branch_label.text())
+    branch_origin = window._branch_info.mapTo(window._header, QPoint(0, 0))
+    branch_rect = QRect(branch_origin, window._branch_info.size())
+
+    # Assert - the branch name gets at least its natural text width and
+    # stays inside the header (regression: Ignored policy collapsed it to 0).
+    assert not window._header_narrow
+    assert window._branch_label.isVisible()
+    assert window._branch_label.width() >= text_width
+    assert window._header.rect().contains(branch_rect)
     window.close()
