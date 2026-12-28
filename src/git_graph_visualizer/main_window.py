@@ -122,6 +122,9 @@ _T = TypeVar("_T")
 # (e o desenho do grafo) em repositórios gigantes.
 MAX_LOAD_ALL_COMMITS = 5000
 HEADER_BREAKPOINT = 600
+# Largura útil do card abaixo da qual o painel de filtros (largura natural
+# de ~629px em linha única) empilha em vez de estourar para a direita.
+FILTER_PANEL_BREAKPOINT = 640
 
 # Datas da tabela: formato curto só em janelas estreitas, onde a coluna
 # Hash fica oculta e a Mensagem precisa do espaço (ver _update_table_columns).
@@ -404,6 +407,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_header_layout"):
             self._update_header_layout(event.size().width())
         self._update_table_columns(event.size().width())
+        self._update_filter_panel_layout()
 
     # ------------------------------------------------------------------
     # Construção da interface
@@ -616,6 +620,21 @@ class MainWindow(QMainWindow):
             # Margens do root (20+20) e do card (16+16), scrollbar e bordas.
             available = width - 82 - reserved
             self._commits_table.setColumnWidth(2, max(available, 40))
+
+    def _update_filter_panel_layout(self) -> None:
+        """Empilha os filtros em card estreito (linha única mede ~629px)."""
+        if not hasattr(self, "_commit_filter_layout"):
+            return
+        width = self._commits_table_host.width()
+        if width <= 0:
+            width = max(self.width() - 82, 0)
+        direction = (
+            QBoxLayout.Direction.TopToBottom
+            if width < FILTER_PANEL_BREAKPOINT
+            else QBoxLayout.Direction.LeftToRight
+        )
+        if self._commit_filter_layout.direction() != direction:
+            self._commit_filter_layout.setDirection(direction)
 
     def _build_empty_state(self) -> QFrame:
         card = QFrame(self)
@@ -957,7 +976,8 @@ class MainWindow(QMainWindow):
         panel = QFrame(parent)
         panel.setObjectName("CommitFilterPanel")
         self._commit_filter_panel = panel
-        layout = QHBoxLayout(panel)
+        layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, panel)
+        self._commit_filter_layout = layout
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
@@ -2808,6 +2828,7 @@ class MainWindow(QMainWindow):
     # Busca e filtros de commits
     # ------------------------------------------------------------------
     def _toggle_filter_panel(self, checked: bool) -> None:
+        self._update_filter_panel_layout()
         self._commit_filter_panel.setVisible(checked)
 
     def _on_commit_date_filter_toggled(self, _checked: bool) -> None:

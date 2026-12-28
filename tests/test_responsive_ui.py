@@ -228,3 +228,62 @@ def test_wide_table_restores_hash_column_and_full_dates(
         QBoxLayout.Direction.LeftToRight
     )
     window.close()
+
+
+def _filter_controls(window: MainWindow) -> list:
+    return [
+        window._branch_filter_combo,
+        window._commit_date_from_check,
+        window._commit_date_from_edit,
+        window._commit_date_to_check,
+        window._commit_date_to_edit,
+    ]
+
+
+def test_narrow_filter_panel_stacks_inside_card_width(
+    qapp: QApplication,
+) -> None:
+    # Arrange - narrow window with commits shown.
+    del qapp
+    window, _commits = _window_with_commits()
+    window.resize(360, 700)
+    window.show()
+    QApplication.processEvents()
+
+    # Act - open the filter panel at minimum width.
+    window._filters_toggle_button.click()
+    QApplication.processEvents()
+    panel = window._commit_filter_panel
+
+    # Assert - the panel stacks vertically and every control fits inside.
+    assert panel.isVisible()
+    assert window._commit_filter_layout.direction() == (
+        QBoxLayout.Direction.TopToBottom
+    )
+    for control in _filter_controls(window):
+        assert control.isVisible()
+        assert control.x() >= 0
+        assert control.x() + control.width() <= panel.width() + 2
+    window.close()
+
+
+def test_wide_filter_panel_keeps_single_row(qapp: QApplication) -> None:
+    # Arrange - wide window with commits shown.
+    del qapp
+    window, _commits = _window_with_commits()
+    window.resize(960, 700)
+    window.show()
+    QApplication.processEvents()
+
+    # Act - open the filter panel.
+    window._filters_toggle_button.click()
+    QApplication.processEvents()
+    panel = window._commit_filter_panel
+
+    # Assert - controls stay on one row inside the panel.
+    assert window._commit_filter_layout.direction() == (
+        QBoxLayout.Direction.LeftToRight
+    )
+    for control in _filter_controls(window):
+        assert control.x() + control.width() <= panel.width() + 2
+    window.close()
