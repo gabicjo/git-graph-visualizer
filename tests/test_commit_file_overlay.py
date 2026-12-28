@@ -304,16 +304,30 @@ def test_detail_actions_stack_when_window_shrinks(
     requests = _capture_detail_requests(monkeypatch, window)
     window.resize(960, 800)
     window.show()
-    _open_detail(window, requests)
+    _select_commit(window, 0)
+    _complete_detail_request(
+        requests,
+        0,
+        (
+            CommitFileChange(
+                "single.py", ChangeKind.MODIFIED, additions=128, deletions=2
+            ),
+        ),
+    )
+    QApplication.processEvents()
 
     # Act - shrink below the actions breakpoint while detail stays open.
     window.resize(360, 700)
     QApplication.processEvents()
 
-    # Assert - actions stack vertically and the subject stays visible.
+    # Assert - actions stack vertically, the subject stays visible, the
+    # totals remain shown next to the meta line, and even the longest
+    # button fits its full text.
     assert window._detail_actions_layout.direction() == (
         QBoxLayout.Direction.TopToBottom
     )
+    assert window._detail_total_added_label.text() == "+128"
+    assert window._detail_total_added_label.isVisible()
     assert window._detail_subject_label.width() > 0
     for button in (
         window._detail_revert_button,

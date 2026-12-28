@@ -558,9 +558,10 @@ class MainWindow(QMainWindow):
         self._detail_header_layout.setDirection(
             QBoxLayout.Direction.TopToBottom
         )
+        stacked = width < DETAIL_ACTIONS_BREAKPOINT
         self._detail_actions_layout.setDirection(
             QBoxLayout.Direction.TopToBottom
-            if width < DETAIL_ACTIONS_BREAKPOINT
+            if stacked
             else QBoxLayout.Direction.LeftToRight
         )
 
@@ -1090,7 +1091,11 @@ class MainWindow(QMainWindow):
         self._detail_meta_label.setObjectName("DetailMeta")
         self._detail_meta_label.setWordWrap(True)
         header_texts.addLayout(subject_row)
-        header_texts.addWidget(self._detail_meta_label)
+        # Meta e totais na mesma linha: linha própria para os totais
+        # alongaria o header estreito e empurraria a lista para fora.
+        meta_row = QHBoxLayout()
+        meta_row.setSpacing(8)
+        meta_row.addWidget(self._detail_meta_label, stretch=1)
 
         self._detail_total_added_label = QLabel("+0", panel)
         self._detail_total_added_label.setObjectName("TotalAdded")
@@ -1139,6 +1144,8 @@ class MainWindow(QMainWindow):
         totals.setSpacing(8)
         totals.addWidget(self._detail_total_added_label)
         totals.addWidget(self._detail_total_removed_label)
+        meta_row.addLayout(totals)
+        header_texts.addLayout(meta_row)
 
         actions = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._detail_actions_layout = actions
@@ -1148,9 +1155,9 @@ class MainWindow(QMainWindow):
         actions.addWidget(self._detail_remove_tag_button)
         actions.addWidget(self._detail_close_button)
 
-        actions_row = QHBoxLayout()
+        actions_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._detail_actions_row_layout = actions_row
         actions_row.setSpacing(8)
-        actions_row.addLayout(totals)
         actions_row.addStretch(1)
         actions_row.addLayout(actions)
 
