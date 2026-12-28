@@ -1006,6 +1006,16 @@ class MainWindow(QMainWindow):
         self._detail_revert_button.clicked.connect(
             lambda _checked=False: self._revert_current_detail_commit()
         )
+        self._detail_create_tag_button = QPushButton(
+            "[ Criar tag… ]", panel
+        )
+        self._detail_create_tag_button.setAutoDefault(False)
+        self._detail_create_tag_button.setToolTip(
+            "Cria uma tag local (leve ou anotada) neste commit"
+        )
+        self._detail_create_tag_button.clicked.connect(
+            lambda _checked=False: self._create_tag_current_detail_commit()
+        )
         self._detail_close_button = QPushButton("[ Fechar ]", panel)
         self._detail_close_button.setAutoDefault(False)
         self._detail_close_button.setToolTip(
@@ -1025,6 +1035,7 @@ class MainWindow(QMainWindow):
         self._detail_actions_layout = actions
         actions.setSpacing(8)
         actions.addWidget(self._detail_revert_button)
+        actions.addWidget(self._detail_create_tag_button)
         actions.addWidget(self._detail_close_button)
 
         header.addLayout(header_texts, stretch=1)
@@ -3273,6 +3284,14 @@ class MainWindow(QMainWindow):
         checkout.triggered.connect(
             lambda _checked=False: self._checkout_commit_flow(commit)
         )
+        create_tag = menu.addAction("Criar tag…")
+        create_tag.setEnabled(has_hash)
+        create_tag.setToolTip(
+            "Cria uma tag local (leve ou anotada) neste commit"
+        )
+        create_tag.triggered.connect(
+            lambda _checked=False: self._create_tag_flow(commit)
+        )
         menu.addSeparator()
         revert = menu.addAction("Revert this commit…")
         revert.setEnabled(has_hash)
@@ -3286,6 +3305,7 @@ class MainWindow(QMainWindow):
             copy_hash.setToolTip("Commit sem hash carregado")
             create_branch.setToolTip("Commit sem hash carregado")
             checkout.setToolTip("Commit sem hash carregado")
+            create_tag.setToolTip("Commit sem hash carregado")
             revert.setToolTip("Commit sem hash carregado")
         return menu
 
@@ -3331,6 +3351,73 @@ class MainWindow(QMainWindow):
             on_success=lambda _snapshot: self._show_commit_hint(
                 f"Branch '{created}' criada em {commit.short_hash} "
                 "e selecionada.",
+                KIND_TEXT_COLORS[ChangeKind.ADDED],
+            ),
+        )
+
+    def _create_tag_current_detail_commit(self) -> None:
+        """[ Criar tag… ] do detalhe: age no commit atual."""
+        row_index = self._commits_table.currentRow()
+        if 0 <= row_index < len(self._commits):
+            self._create_tag_flow(self._commits[row_index])
+
+    def _create_tag_flow(self, commit: CommitInfo) -> None:
+        """Pede nome/tipo e cria uma tag local em ``commit``."""
+        if self._snapshot is None:
+            return
+        root = self._snapshot.info.root
+
+        name, accepted = QInputDialog.getText(
+            self,
+            "Criar tag",
+            f"Nome da nova tag em {commit.short_hash} "
+            f"({commit.subject}):",
+            QLineEdit.EchoMode.Normal,
+            "",
+        )
+        if not accepted or not name.strip():
+            return
+        kind, accepted = QInputDialog.getItem(
+            self,
+            "Tipo de tag",
+            f"Tipo da tag '{name.strip()}':",
+            [
+                "Leve (sem mensagem)",
+                "Anotada (com mensagem)",
+            ],
+            0,
+            False,
+        )
+        if not accepted:
+            return
+        message: str | None = None
+        if kind.startswith("Anotada"):
+            message, accepted = QInputDialog.getMultiLineText(
+                self,
+                "Mensagem da tag",
+                f"Mensagem da tag anotada '{name.strip()}':",
+                "",
+            )
+            if not accepted:
+                return
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            created = self._service.create_tag(
+                root, name, commit.hash, message
+            )
+        except GitError as exc:
+            QMessageBox.critical(
+                self, "Não foi possível criar a tag", str(exc)
+            )
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self._load_repository(
+            root,
+            on_success=lambda _snapshot: self._show_commit_hint(
+                f"Tag '{created}' criada em {commit.short_hash} (local).",
                 KIND_TEXT_COLORS[ChangeKind.ADDED],
             ),
         )

@@ -369,6 +369,53 @@ class GitService:
             raise GitError(f"Nome de branch inválido: {cleaned!r}")
         return checked.strip()
 
+    def _validate_tag_name(self, root: Path, name: str) -> str:
+        """Valida ``name`` como tag (``refs/tags/<name>``); retorna limpo."""
+        cleaned = name.strip()
+        if not cleaned:
+            raise GitError("O nome da tag não pode ficar vazio.")
+        if cleaned.startswith("-") or "@{" in cleaned:
+            raise GitError(f"Nome de tag inválido: {cleaned!r}")
+        checked = self._run_optional(
+            root, ["check-ref-format", f"refs/tags/{cleaned}"]
+        )
+        if checked is None or not checked.strip():
+            raise GitError(f"Nome de tag inválido: {cleaned!r}")
+        return cleaned
+
+    def create_tag(
+        self,
+        root: Path,
+        name: str,
+        commit: str,
+        message: str | None = None,
+    ) -> str:
+        """Cria uma tag local em ``commit`` (leve ou anotada).
+
+        ``message`` diferente de ``None`` cria tag anotada (``git tag -a``).
+        Não envia nada para remotos; a tag fica só no repositório local.
+        """
+        validated = self._validate_tag_name(root, name)
+        target = commit.strip()
+        if not target:
+            raise GitError("O commit da tag não pode ficar vazio.")
+        existing = self._run_optional(
+            root,
+            ["rev-parse", "--verify", "--quiet", f"refs/tags/{validated}"],
+        )
+        if existing is not None and existing.strip():
+            raise GitError(f"A tag '{validated}' já existe.")
+        if message is None:
+            self._run(root, ["tag", validated, target])
+        else:
+            text = message.strip()
+            if not text:
+                raise GitError(
+                    "A mensagem da tag anotada não pode ficar vazia."
+                )
+            self._run(root, ["tag", "-a", validated, "-m", text, target])
+        return validated
+
     def create_branch(self, root: Path, name: str) -> str:
         """Cria a branch e já a seleciona (``checkout -b``)."""
         validated = self._validate_branch_name(root, name)

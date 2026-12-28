@@ -10,7 +10,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from git_graph_visualizer.config import AppConfig
-from git_graph_visualizer.git_service import GitService
+from git_graph_visualizer.git_service import GitError, GitService
 from git_graph_visualizer.graph import layout_graph
 from git_graph_visualizer.main_window import MainWindow
 from git_graph_visualizer.models import CommitInfo
@@ -119,4 +119,97 @@ def test_commit_tooltip_and_detail_show_tags(
     assert "Tags: v1.0" in tooltip
     assert not window._detail_tags_label.isHidden()
     assert window._detail_tags_label.text() == "tag: v1.0"
+    window.close()
+
+
+def _tag_service(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    ref_check: bytes = b"refs/tags/v1.0\n",
+    ref_check_ok: bool = True,
+    existing: bytes = b"",
+) -> tuple[GitService, list[tuple[str, ...]]]:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(
+        command: list[str], *, cwd: Path, capture_output: bool, check: bool
+    ) -> subprocess.CompletedProcess[bytes]:
+        del cwd, capture_output, check
+        calls.append(tuple(command))
+        if command[1] == "check-ref-format":
+            if not ref_check_ok:
+                return subprocess.CompletedProcess(command, 1, b"", b"bad name")
+            return subprocess.CompletedProcess(command, 0, ref_check, b"")
+        if command[1] == "rev-parse":
+            if existing:
+                return subprocess.CompletedProcess(command, 0, existing, b"")
+            return subprocess.CompletedProcess(command, 1, b"", b"")
+        if command[1] == "tag":
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+        raise AssertionError(f"Unexpected Git command: {command!r}")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    return GitService(), calls
+
+
+def test_create_lightweight_tag_runs_local_tag_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    service, calls = _tag_service(monkeypatch)
+
+    created = service.create_tag(tmp_path, " v1.0 ", "abc123")
+
+    assert created == "v1.0"
+    assert ("git", "tag", "v1.0", "abc123") in calls
+    assert not any(call[1] == "push" for call in calls)
+
+
+def test_create_annotated_tag_passes_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    service, calls = _tag_service(monkeypatch)
+
+    created = service.create_tag(tmp_path, "v2.0", "abc123", " release notes ")
+
+    assert created == "v2.0"
+    assert (
+        "git",
+        "tag",
+        "-a",
+        "v2.0",
+        "-m",
+        "release notes",
+        "abc123",
+    ) in calls
+
+
+def test_create_tag_rejects_invalid_name_and_duplicate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    service, calls = _tag_service(monkeypatch, ref_check_ok=False)
+
+    with pytest.raises(GitError, match="Nome de tag inválido"):
+        service.create_tag(tmp_path, "bad name", "abc123")
+    assert not any(call[1] == "tag" for call in calls)
+
+    duplicate_service, _calls = _tag_service(
+        monkeypatch, existing=b"deadbeef\n"
+    )
+    with pytest.raises(GitError, match="já existe"):
+        duplicate_service.create_tag(tmp_path, "v1.0", "abc123")
+
+
+def test_create_tag_action_is_available_in_menu_and_detail(
+    qapp: QApplication,
+) -> None:
+    del qapp
+    window = MainWindow(service=SimpleNamespace(), config=AppConfig())
+    commit = SimpleNamespace(hash="abc123", subject="subject", tags=())
+
+    menu = window._build_commit_context_menu(commit)
+
+    labels = [action.text() for action in menu.actions() if action.isEnabled()]
+    assert "Criar tag…" in labels
+    assert labels[-1] == "Revert this commit…"
+    assert window._detail_create_tag_button.text() == "[ Criar tag… ]"
     window.close()
