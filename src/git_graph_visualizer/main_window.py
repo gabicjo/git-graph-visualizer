@@ -123,6 +123,11 @@ _T = TypeVar("_T")
 MAX_LOAD_ALL_COMMITS = 5000
 HEADER_BREAKPOINT = 600
 
+# Datas da tabela: formato curto só em janelas estreitas, onde a coluna
+# Hash fica oculta e a Mensagem precisa do espaço (ver _update_table_columns).
+COMMIT_DATE_FORMAT = "%d/%m/%Y %H:%M"
+COMMIT_DATE_FORMAT_NARROW = "%d/%m %H:%M"
+
 # Diff de arquivo: quantas linhas renderizar de cada vez e altura
 # (px) do visualizador e da lista de arquivos do detalhe.
 MAX_DIFF_LINES = 2000
@@ -320,6 +325,7 @@ class MainWindow(QMainWindow):
         self._all_commits: tuple[CommitInfo, ...] = ()
         self._commits: tuple[CommitInfo, ...] = ()
         self._total_commits = 0
+        self._table_narrow = False
         self._graph_rows: tuple[GraphRow, ...] = ()
         self._updating_filters = False
         self._commit_detail_open = False
@@ -397,6 +403,7 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         if hasattr(self, "_header_layout"):
             self._update_header_layout(event.size().width())
+        self._update_table_columns(event.size().width())
 
     # ------------------------------------------------------------------
     # Construção da interface
@@ -565,6 +572,50 @@ class MainWindow(QMainWindow):
         if self._identity_layout.direction() != identity_direction:
             self._identity_layout.setDirection(identity_direction)
         self._header_narrow = narrow
+
+    def _update_table_columns(self, width: int) -> None:
+        """Oculta o Hash e encurta as datas em janelas estreitas.
+
+        A 360px o viewport da tabela tem ~266px: grafo (32) + hash (85) +
+        data cheia (147) espremia a Mensagem a 2px. Em modo estreito o
+        hash sai de cena (continua no tooltip do grafo e no detalhe) e a
+        data perde o ano; o tooltip da célula mantém a data completa.
+        """
+        if hasattr(self, "_commit_pager_layout"):
+            # O rodapé empilha em estreito: lado a lado, label + 2 botões
+            # somavam ~444px de mínimo e travavam o card mais largo que a
+            # janela (a rolagem horizontal externa é desligada).
+            self._commit_pager_layout.setDirection(
+                QBoxLayout.Direction.TopToBottom
+                if width < HEADER_BREAKPOINT
+                else QBoxLayout.Direction.LeftToRight
+            )
+        if not hasattr(self, "_commits_table"):
+            return
+        narrow = width < HEADER_BREAKPOINT
+        self._commits_table.setColumnHidden(1, narrow)
+        if narrow != self._table_narrow:
+            self._table_narrow = narrow
+            date_format = (
+                COMMIT_DATE_FORMAT_NARROW if narrow else COMMIT_DATE_FORMAT
+            )
+            for row, commit in enumerate(self._commits):
+                item = self._commits_table.item(row, 3)
+                if item is not None:
+                    item.setText(commit.date.strftime(date_format))
+            self._commits_table.resizeColumnToContents(3)
+        if narrow:
+            # Garante o encaixe mesmo num salto direto de largura: a seção
+            # Stretch nem sempre recalcula antes do próximo layout. A conta
+            # usa a largura da janela (não a do viewport, que pode estar
+            # mais larga enquanto o conteúdo rolável não encolhe).
+            reserved = (
+                self._commits_table.columnWidth(0)
+                + self._commits_table.columnWidth(3)
+            )
+            # Margens do root (20+20) e do card (16+16), scrollbar e bordas.
+            available = width - 82 - reserved
+            self._commits_table.setColumnWidth(2, max(available, 40))
 
     def _build_empty_state(self) -> QFrame:
         card = QFrame(self)
@@ -741,6 +792,9 @@ class MainWindow(QMainWindow):
         )
         self._commits_table_host = QWidget(card)
         self._commits_table_host.setObjectName("CommitsTableHost")
+        # Sem mínimo próprio: a largura mínima derivada das colunas (assuntos
+        # longos) travava o conteúdo rolável mais largo que a janela.
+        self._commits_table_host.setMinimumWidth(0)
         self._commit_overlay_stack = QStackedLayout(
             self._commits_table_host
         )
@@ -753,6 +807,7 @@ class MainWindow(QMainWindow):
             self._show_commit_context_menu
         )
         self._commits_table.setObjectName("CommitsTable")
+        self._commits_table.setMinimumWidth(0)
         self._commits_table.setColumnCount(4)
         self._commits_table.setHorizontalHeaderLabels(
             ["", "Hash", "Mensagem", "Data"]
@@ -819,7 +874,8 @@ class MainWindow(QMainWindow):
         footer = QFrame(parent)
         footer.setObjectName("CommitPager")
         self._commit_pager = footer
-        layout = QHBoxLayout(footer)
+        layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, footer)
+        self._commit_pager_layout = layout
         layout.setContentsMargins(0, 6, 0, 0)
         layout.setSpacing(8)
 
@@ -3060,6 +3116,10 @@ class MainWindow(QMainWindow):
             return False
 
         self._commits_table.setRowCount(len(commits))
+        narrow = self.width() < HEADER_BREAKPOINT
+        date_format = (
+            COMMIT_DATE_FORMAT_NARROW if narrow else COMMIT_DATE_FORMAT
+        )
         for index, commit in enumerate(commits):
             graph_item = QTableWidgetItem("")
             graph_item.setToolTip(commit.hash)
@@ -3081,9 +3141,7 @@ class MainWindow(QMainWindow):
                 message_tooltip += f"\nRefs: {', '.join(commit.refs)}"
             message_item.setToolTip(message_tooltip)
 
-            date_item = QTableWidgetItem(
-                commit.date.strftime("%d/%m/%Y %H:%M")
-            )
+            date_item = QTableWidgetItem(commit.date.strftime(date_format))
             date_item.setForeground(QColor(TEXT_MUTED))
             date_item.setToolTip(commit.date.strftime("%d/%m/%Y %H:%M:%S"))
 
@@ -3094,6 +3152,7 @@ class MainWindow(QMainWindow):
 
         self._commits_table.resizeColumnToContents(1)
         self._commits_table.resizeColumnToContents(3)
+        self._update_table_columns(self.width())
 
         if previous_hash is None:
             return False
@@ -3101,6 +3160,8 @@ class MainWindow(QMainWindow):
             if commit.hash != previous_hash:
                 continue
             column = min(max(previous_column, 0), 3)
+            if self._commits_table.isColumnHidden(column):
+                column = 2
             self._restoring_selection = True
             try:
                 self._commits_table.setCurrentCell(index, column)

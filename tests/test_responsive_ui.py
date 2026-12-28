@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QBoxLayout
 
 from git_graph_visualizer.config import AppConfig
 from git_graph_visualizer.main_window import MainWindow
+from git_graph_visualizer.models import CommitInfo
 
 
 @pytest.fixture(scope="session")
@@ -138,4 +140,91 @@ def test_wide_header_keeps_branch_name_visible_with_real_width(
     assert window._branch_label.isVisible()
     assert window._branch_label.width() >= text_width
     assert window._header.rect().contains(branch_rect)
+    window.close()
+
+
+def _window_with_commits() -> tuple[MainWindow, tuple[CommitInfo, ...]]:
+    window = MainWindow(service=SimpleNamespace(), config=AppConfig())
+    window._snapshot = SimpleNamespace(
+        info=SimpleNamespace(root=Path("."), principal_branch=None)
+    )
+    commits = (
+        CommitInfo(
+            hash="a" * 40,
+            subject=(
+                "First change with a very long subject that keeps going "
+                "and going to force the message column wide"
+            ),
+            parents=(),
+            timestamp=1_700_000_000,
+        ),
+        CommitInfo(
+            hash="b" * 40,
+            subject="Second change",
+            parents=("a" * 40,),
+            timestamp=1_700_100_000,
+        ),
+    )
+    window._render_commits(commits)
+    window._empty_state.hide()
+    window._content.setVisible(True)
+    window._content_scroll.setVisible(True)
+    return window, commits
+
+
+def test_narrow_table_hides_hash_column_and_shortens_dates(
+    qapp: QApplication,
+) -> None:
+    # Arrange - window with rendered commits, then shrunk below 600px.
+    del qapp
+    window, commits = _window_with_commits()
+    window.resize(360, 600)
+    window.show()
+    QApplication.processEvents()
+
+    # Act - read the column state at the minimum window width.
+    table = window._commits_table
+
+    # Assert - Hash hidden, short dates, and the message keeps real width
+    # (regression: the message column collapsed to 2px at 360px).
+    assert window._table_narrow
+    assert table.isColumnHidden(1)
+    assert not table.isColumnHidden(3)
+    assert table.item(0, 3).text() == commits[0].date.strftime("%d/%m %H:%M")
+    assert table.columnWidth(2) >= 100
+    assert window._commit_pager_layout.direction() == (
+        QBoxLayout.Direction.TopToBottom
+    )
+    visible_columns = sum(
+        table.columnWidth(column)
+        for column in (0, 2, 3)
+        if not table.isColumnHidden(column)
+    )
+    assert visible_columns <= table.viewport().width() + 2
+    window.close()
+
+
+def test_wide_table_restores_hash_column_and_full_dates(
+    qapp: QApplication,
+) -> None:
+    # Arrange - narrow window first, so the narrow mode is active.
+    del qapp
+    window, commits = _window_with_commits()
+    window.resize(360, 600)
+    window.show()
+    QApplication.processEvents()
+
+    # Act - widen back above the breakpoint.
+    window.resize(960, 600)
+    QApplication.processEvents()
+    table = window._commits_table
+
+    # Assert - Hash returns and dates use the full format again.
+    assert not window._table_narrow
+    assert not table.isColumnHidden(1)
+    assert table.item(0, 3).text() == commits[0].date.strftime("%d/%m/%Y %H:%M")
+    assert table.columnWidth(2) >= 400
+    assert window._commit_pager_layout.direction() == (
+        QBoxLayout.Direction.LeftToRight
+    )
     window.close()
