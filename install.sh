@@ -100,6 +100,12 @@ Terminal=false
 Categories=Development;
 EOF
 
+# 6. Atualiza o cache de ícones: sem isso o ícone novo não aparece no menu
+# de aplicativos (GNOME/KDE leem o cache, não só a pasta).
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f -t "$SHARE/icons/hicolor" >/dev/null 2>&1 || true
+fi
+
 case ":$PATH:" in
   *":$BIN:"*) ;;
   *)
