@@ -8,11 +8,11 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QPoint, QRect
 from PySide6.QtGui import QFontMetrics
-from PySide6.QtWidgets import QApplication, QBoxLayout
+from PySide6.QtWidgets import QApplication, QBoxLayout, QPushButton
 
 from git_graph_visualizer.config import AppConfig
 from git_graph_visualizer.main_window import MainWindow
-from git_graph_visualizer.models import CommitInfo
+from git_graph_visualizer.models import CommitInfo, FileChange
 
 
 @pytest.fixture(scope="session")
@@ -286,4 +286,59 @@ def test_wide_filter_panel_keeps_single_row(qapp: QApplication) -> None:
     )
     for control in _filter_controls(window):
         assert control.x() + control.width() <= panel.width() + 2
+    window.close()
+
+
+def _window_with_status_change() -> tuple[MainWindow, FileChange]:
+    window = MainWindow(service=SimpleNamespace(), config=AppConfig())
+    window._empty_state.hide()
+    window._content.setVisible(True)
+    window._content_scroll.setVisible(True)
+    change = FileChange(
+        path="src/git_graph_visualizer/main_window.py",
+        index_status=" ",
+        worktree_status="M",
+    )
+    window._populate_status((change,))
+    return window, change
+
+
+def test_narrow_status_row_collapses_actions_into_overflow_menu(
+    qapp: QApplication,
+) -> None:
+    # Arrange - long-path change rendered, then window shrunk to minimum.
+    del qapp
+    window, _change = _window_with_status_change()
+    window.resize(960, 700)
+    window.show()
+    QApplication.processEvents()
+    window.resize(360, 700)
+    QApplication.processEvents()
+
+    # Assert - a single accessible overflow button replaces the three
+    # row actions and the row fits the list viewport (regression: the
+    # wide row overflowed and the buttons were clipped at 360px).
+    row = window._status_list.itemWidget(window._status_list.item(0))
+    assert row is not None
+    texts = {button.text() for button in row.findChildren(QPushButton)}
+    assert texts == {"[ ⋯ ]"}
+    overflow = row.findChild(QPushButton)
+    assert overflow.accessibleName() == "Mais ações para este arquivo"
+    assert row.width() <= window._status_list.viewport().width() + 2
+    window.close()
+
+
+def test_wide_status_row_keeps_inline_actions(qapp: QApplication) -> None:
+    # Arrange - window above the compact breakpoint.
+    del qapp
+    window, _change = _window_with_status_change()
+    window.resize(960, 700)
+    window.show()
+    QApplication.processEvents()
+
+    # Assert - the three inline actions remain available.
+    row = window._status_list.itemWidget(window._status_list.item(0))
+    assert row is not None
+    texts = {button.text() for button in row.findChildren(QPushButton)}
+    assert texts == {"[ Abrir ]", "[ Pasta ]", "[ Preparar ]"}
     window.close()

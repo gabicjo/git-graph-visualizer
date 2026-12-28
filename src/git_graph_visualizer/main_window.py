@@ -128,6 +128,9 @@ FILTER_PANEL_BREAKPOINT = 640
 # Abaixo disso os botões de ação do detalhe do commit empilham: em linha
 # única eles medem ~580px e clipavam o próprio texto em larguras médias.
 DETAIL_ACTIONS_BREAKPOINT = 720
+# Abaixo disso a linha de arquivo troca os 3 botões por um menu ⋯: com
+# badge+path+xy+botões, o mínimo da linha passava de 600px em paths longos.
+STATUS_ROW_BREAKPOINT = 620
 
 # Datas da tabela: formato curto só em janelas estreitas, onde a coluna
 # Hash fica oculta e a Mensagem precisa do espaço (ver _update_table_columns).
@@ -332,6 +335,8 @@ class MainWindow(QMainWindow):
         self._commits: tuple[CommitInfo, ...] = ()
         self._total_commits = 0
         self._table_narrow = False
+        self._status_compact = False
+        self._status_changes: tuple[FileChange, ...] = ()
         self._graph_rows: tuple[GraphRow, ...] = ()
         self._updating_filters = False
         self._commit_detail_open = False
@@ -412,6 +417,7 @@ class MainWindow(QMainWindow):
         self._update_table_columns(event.size().width())
         self._update_filter_panel_layout()
         self._update_commit_detail_layout()
+        self._update_status_row_mode()
 
     # ------------------------------------------------------------------
     # Construção da interface
@@ -635,6 +641,20 @@ class MainWindow(QMainWindow):
         )
         if self._commit_filter_layout.direction() != direction:
             self._commit_filter_layout.setDirection(direction)
+
+    def _status_rows_compact(self) -> bool:
+        return self.width() < STATUS_ROW_BREAKPOINT
+
+    def _update_status_row_mode(self) -> None:
+        """Reconstrói as linhas de arquivo ao cruzar o limiar compacto."""
+        if not hasattr(self, "_status_list"):
+            return
+        compact = self._status_rows_compact()
+        if compact == self._status_compact:
+            return
+        self._status_compact = compact
+        if self._status_changes:
+            self._populate_status(self._status_changes)
 
     def _build_empty_state(self) -> QFrame:
         card = QFrame(self)
@@ -1802,6 +1822,8 @@ class MainWindow(QMainWindow):
     # Card de arquivos alterados
     # ------------------------------------------------------------------
     def _populate_status(self, changes: tuple[FileChange, ...]) -> None:
+        self._status_changes = changes
+        self._status_compact = self._status_rows_compact()
         # Memoriza o arquivo atual para recolocá-lo após o reload
         # (ex.: Enter preparou/despreparou e o cursor não se perde).
         current_item = self._status_list.currentItem()
@@ -1901,6 +1923,7 @@ class MainWindow(QMainWindow):
         badge.style().polish(badge)
 
         path_label = QLabel(change.display_path, row)
+        path_label.setMinimumWidth(0)
         path_label.setToolTip(change.display_path)
         if fully_prepared:
             path_label.setStyleSheet(
@@ -1920,6 +1943,23 @@ class MainWindow(QMainWindow):
         layout.addWidget(badge)
         layout.addWidget(path_label, stretch=1)
         layout.addWidget(xy_label)
+
+        if self._status_compact:
+            overflow_button = QPushButton("[ ⋯ ]", row)
+            overflow_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            overflow_button.setAutoDefault(False)
+            overflow_button.setStyleSheet("padding: 2px 8px;")
+            overflow_button.setToolTip("Mais ações para este arquivo")
+            overflow_button.setAccessibleName(
+                "Mais ações para este arquivo"
+            )
+            overflow_button.clicked.connect(
+                lambda _checked=False, ch=change, b=overflow_button: (
+                    self._show_change_row_menu(b, ch)
+                )
+            )
+            layout.addWidget(overflow_button)
+            return row
 
         open_button, folder_button = self._make_open_buttons(
             row, change.path, kind
@@ -1945,6 +1985,37 @@ class MainWindow(QMainWindow):
         )
         layout.addWidget(toggle_button)
         return row
+
+    def _show_change_row_menu(self, anchor: QWidget, change: FileChange) -> None:
+        """Menu ⋯ da linha compacta: mesmas ações dos botões da linha larga."""
+        menu = QMenu(anchor)
+        fully_prepared = (
+            change.is_staged and change.worktree_status == " "
+        )
+        open_action = QAction("Abrir", menu)
+        open_action.triggered.connect(
+            lambda _checked=False, ch=change: self._open_file_change(
+                ch.path, ch.kind
+            )
+        )
+        folder_action = QAction("Pasta", menu)
+        folder_action.triggered.connect(
+            lambda _checked=False, ch=change: self._open_change_folder(
+                ch.path
+            )
+        )
+        toggle_action = QAction(
+            "Despreparar" if fully_prepared else "Preparar", menu
+        )
+        toggle_action.triggered.connect(
+            lambda _checked=False, ch=change: self._toggle_file_prepared(ch)
+        )
+        menu.addAction(open_action)
+        menu.addAction(folder_action)
+        menu.addSeparator()
+        menu.addAction(toggle_action)
+        anchor_pos = anchor.mapToGlobal(QPoint(0, anchor.height()))
+        menu.exec(anchor_pos)
 
     def _make_open_buttons(
         self, parent: QWidget, path: str, kind: ChangeKind
