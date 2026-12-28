@@ -113,8 +113,9 @@ No menu de contexto do commit (botão direito) e no detalhe do commit há
 `Criar tag…`: pede o nome e permite tag leve ou anotada (com mensagem),
 valida o nome com `git check-ref-format` e recusa nome inválido ou tag
 duplicada com mensagem clara. A tag é criada só no repositório local e o
-snapshot é recarregado; nada é enviado a remotos. Também há
-`Reverter este commit…`: com confirmação em dois passos, roda
+snapshot é recarregado; nada é enviado a remotos. `Remover tag…` (também
+no menu e no detalhe) pede confirmação e roda `git tag -d` apenas no
+repositório local. Também há `Reverter este commit…`: com confirmação em dois passos, roda
 `git revert --no-edit <hash>` e cria um commit novo que desfaz o escolhido,
 sem reescrever o histórico. Commits de merge são recusados com mensagem
 clara (escolher o parente com `-m` ainda não é suportado); em conflito, o

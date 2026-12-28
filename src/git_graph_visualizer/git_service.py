@@ -3,7 +3,8 @@
 Leitura (``rev-parse``, ``status --porcelain``, ``log``, ``diff``) e
 escrita pontual e explícita disparada pelo usuário (``add``,
 ``restore --staged`` e ``commit`` na área de envio; criar, trocar,
-renomear e remover branches e fazer merge pelo seletor de branches).
+renomear e remover branches e fazer merge pelo seletor de branches;
+criar e remover tags locais).
 """
 
 from __future__ import annotations
@@ -415,6 +416,17 @@ class GitService:
                 )
             self._run(root, ["tag", "-a", validated, "-m", text, target])
         return validated
+
+    def delete_tag(self, root: Path, name: str) -> None:
+        """Remove uma tag apenas no repositório local (``git tag -d``)."""
+        validated = self._validate_tag_name(root, name)
+        existing = self._run_optional(
+            root,
+            ["rev-parse", "--verify", "--quiet", f"refs/tags/{validated}"],
+        )
+        if existing is None or not existing.strip():
+            raise GitError(f"A tag '{validated}' não existe.")
+        self._run(root, ["tag", "-d", validated])
 
     def create_branch(self, root: Path, name: str) -> str:
         """Cria a branch e já a seleciona (``checkout -b``)."""

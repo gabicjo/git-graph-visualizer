@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from git_graph_visualizer import main_window
 from git_graph_visualizer.config import AppConfig
 from git_graph_visualizer.git_service import GitError, GitService
 from git_graph_visualizer.graph import layout_graph
@@ -212,4 +213,98 @@ def test_create_tag_action_is_available_in_menu_and_detail(
     assert "Criar tag…" in labels
     assert labels[-1] == "Revert this commit…"
     assert window._detail_create_tag_button.text() == "[ Criar tag… ]"
+    window.close()
+
+
+def test_delete_tag_runs_local_delete_and_rejects_missing_tag(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    service, calls = _tag_service(monkeypatch, existing=b"deadbeef\n")
+
+    service.delete_tag(tmp_path, " v1.0 ")
+
+    assert ("git", "tag", "-d", "v1.0") in calls
+    assert not any(call[1] == "push" for call in calls)
+
+    missing_service, _calls = _tag_service(monkeypatch, existing=b"")
+    with pytest.raises(GitError, match="não existe"):
+        missing_service.delete_tag(tmp_path, "v1.0")
+
+
+def test_remove_tag_requires_confirmation_and_only_deletes_locally(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    del qapp
+    commit = CommitInfo(
+        hash="a" * 40,
+        subject="Release",
+        parents=(),
+        timestamp=1_700_000_000,
+        tags=("v1.0",),
+    )
+    deleted: list[str] = []
+    loads: list[Path] = []
+    answers = iter(
+        [
+            main_window.QMessageBox.StandardButton.No,
+            main_window.QMessageBox.StandardButton.Yes,
+        ]
+    )
+    questions: list[tuple[str, str]] = []
+    window = MainWindow(
+        service=SimpleNamespace(
+            delete_tag=lambda _root, tag: deleted.append(tag)
+        ),
+        config=AppConfig(),
+    )
+    window._snapshot = SimpleNamespace(info=SimpleNamespace(root=tmp_path))
+    monkeypatch.setattr(
+        main_window.QMessageBox,
+        "question",
+        lambda _parent, title, text, *_args: (
+            questions.append((title, text)) or next(answers)
+        ),
+    )
+    monkeypatch.setattr(
+        window,
+        "_load_repository",
+        lambda root, **kwargs: loads.append(root),
+    )
+
+    # Act / Assert - declining leaves the tag untouched.
+    window._remove_tag_flow(commit)
+    assert deleted == []
+    assert loads == []
+    assert "apenas local" in questions[0][1]
+
+    # Act / Assert - confirming deletes the local tag and reloads.
+    window._remove_tag_flow(commit)
+    assert deleted == ["v1.0"]
+    assert loads == [tmp_path]
+    window.close()
+
+
+def test_remove_tag_action_is_enabled_only_when_commit_has_tags(
+    qapp: QApplication,
+) -> None:
+    del qapp
+    window = MainWindow(service=SimpleNamespace(), config=AppConfig())
+    without_tags = SimpleNamespace(hash="abc123", subject="subject", tags=())
+    with_tags = SimpleNamespace(
+        hash="abc123", subject="subject", tags=("v1.0",)
+    )
+
+    without_menu = window._build_commit_context_menu(without_tags)
+    with_menu = window._build_commit_context_menu(with_tags)
+
+    without_remove = next(
+        action for action in without_menu.actions() if action.text() == "Remover tag…"
+    )
+    with_remove = next(
+        action for action in with_menu.actions() if action.text() == "Remover tag…"
+    )
+    assert not without_remove.isEnabled()
+    assert with_remove.isEnabled()
     window.close()

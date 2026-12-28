@@ -1016,6 +1016,15 @@ class MainWindow(QMainWindow):
         self._detail_create_tag_button.clicked.connect(
             lambda _checked=False: self._create_tag_current_detail_commit()
         )
+        self._detail_remove_tag_button = QPushButton(
+            "[ Remover tag… ]", panel
+        )
+        self._detail_remove_tag_button.setAutoDefault(False)
+        self._detail_remove_tag_button.setEnabled(False)
+        self._detail_remove_tag_button.setToolTip("Este commit não tem tags")
+        self._detail_remove_tag_button.clicked.connect(
+            lambda _checked=False: self._remove_tag_current_detail_commit()
+        )
         self._detail_close_button = QPushButton("[ Fechar ]", panel)
         self._detail_close_button.setAutoDefault(False)
         self._detail_close_button.setToolTip(
@@ -1036,6 +1045,7 @@ class MainWindow(QMainWindow):
         actions.setSpacing(8)
         actions.addWidget(self._detail_revert_button)
         actions.addWidget(self._detail_create_tag_button)
+        actions.addWidget(self._detail_remove_tag_button)
         actions.addWidget(self._detail_close_button)
 
         header.addLayout(header_texts, stretch=1)
@@ -3292,6 +3302,17 @@ class MainWindow(QMainWindow):
         create_tag.triggered.connect(
             lambda _checked=False: self._create_tag_flow(commit)
         )
+        commit_tags = getattr(commit, "tags", ())
+        remove_tag = menu.addAction("Remover tag…")
+        remove_tag.setEnabled(has_hash and bool(commit_tags))
+        remove_tag.setToolTip(
+            "Remove uma tag local deste commit (pede confirmação)"
+            if commit_tags
+            else "Este commit não tem tags"
+        )
+        remove_tag.triggered.connect(
+            lambda _checked=False: self._remove_tag_flow(commit)
+        )
         menu.addSeparator()
         revert = menu.addAction("Revert this commit…")
         revert.setEnabled(has_hash)
@@ -3306,6 +3327,7 @@ class MainWindow(QMainWindow):
             create_branch.setToolTip("Commit sem hash carregado")
             checkout.setToolTip("Commit sem hash carregado")
             create_tag.setToolTip("Commit sem hash carregado")
+            remove_tag.setToolTip("Commit sem hash carregado")
             revert.setToolTip("Commit sem hash carregado")
         return menu
 
@@ -3419,6 +3441,68 @@ class MainWindow(QMainWindow):
             on_success=lambda _snapshot: self._show_commit_hint(
                 f"Tag '{created}' criada em {commit.short_hash} (local).",
                 KIND_TEXT_COLORS[ChangeKind.ADDED],
+            ),
+        )
+
+    def _remove_tag_current_detail_commit(self) -> None:
+        """[ Remover tag… ] do detalhe: age no commit atual."""
+        row_index = self._commits_table.currentRow()
+        if 0 <= row_index < len(self._commits):
+            self._remove_tag_flow(self._commits[row_index])
+
+    def _remove_tag_flow(
+        self, commit: CommitInfo, tag: str | None = None
+    ) -> None:
+        """Confirma e remove uma tag apenas do repositório local."""
+        if self._snapshot is None:
+            return
+        tags = getattr(commit, "tags", ())
+        if not tags:
+            return
+        if tag is None:
+            if len(tags) == 1:
+                tag = tags[0]
+            else:
+                tag, accepted = QInputDialog.getItem(
+                    self,
+                    "Remover tag",
+                    f"Escolha a tag a remover de {commit.short_hash} "
+                    f"({commit.subject}):",
+                    list(tags),
+                    0,
+                    False,
+                )
+                if not accepted:
+                    return
+        confirmed = QMessageBox.question(
+            self,
+            "Remover tag",
+            f"Remover a tag '{tag}' de {commit.short_hash} "
+            f"({commit.subject})?\n\n"
+            "A remoção é apenas local: nenhum remoto é alterado.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirmed != QMessageBox.StandardButton.Yes:
+            return
+
+        root = self._snapshot.info.root
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            self._service.delete_tag(root, tag)
+        except GitError as exc:
+            QMessageBox.critical(
+                self, "Não foi possível remover a tag", str(exc)
+            )
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self._load_repository(
+            root,
+            on_success=lambda _snapshot: self._show_commit_hint(
+                f"Tag '{tag}' removida (apenas local).",
+                KIND_TEXT_COLORS[ChangeKind.DELETED],
             ),
         )
 
@@ -3694,6 +3778,10 @@ class MainWindow(QMainWindow):
             self._detail_branch_label.setVisible(False)
             self._detail_tags_label.clear()
             self._detail_tags_label.setVisible(False)
+            self._detail_remove_tag_button.setEnabled(False)
+            self._detail_remove_tag_button.setToolTip(
+                "Este commit não tem tags"
+            )
             self._detail_meta_label.clear()
             self._detail_total_added_label.setVisible(False)
             self._detail_total_removed_label.setVisible(False)
@@ -3734,6 +3822,12 @@ class MainWindow(QMainWindow):
     def _set_detail_tags(self, commit: CommitInfo) -> None:
         """Mostra as tags do commit ao lado do assunto, em contorno."""
         tags = getattr(commit, "tags", ())
+        self._detail_remove_tag_button.setEnabled(bool(tags))
+        self._detail_remove_tag_button.setToolTip(
+            "Remove uma tag local deste commit (pede confirmação)"
+            if tags
+            else "Este commit não tem tags"
+        )
         if not tags:
             self._detail_tags_label.clear()
             self._detail_tags_label.setVisible(False)
