@@ -125,6 +125,9 @@ HEADER_BREAKPOINT = 600
 # Largura útil do card abaixo da qual o painel de filtros (largura natural
 # de ~629px em linha única) empilha em vez de estourar para a direita.
 FILTER_PANEL_BREAKPOINT = 640
+# Abaixo disso os botões de ação do detalhe do commit empilham: em linha
+# única eles medem ~580px e clipavam o próprio texto em larguras médias.
+DETAIL_ACTIONS_BREAKPOINT = 720
 
 # Datas da tabela: formato curto só em janelas estreitas, onde a coluna
 # Hash fica oculta e a Mensagem precisa do espaço (ver _update_table_columns).
@@ -408,6 +411,7 @@ class MainWindow(QMainWindow):
             self._update_header_layout(event.size().width())
         self._update_table_columns(event.size().width())
         self._update_filter_panel_layout()
+        self._update_commit_detail_layout()
 
     # ------------------------------------------------------------------
     # Construção da interface
@@ -539,22 +543,18 @@ class MainWindow(QMainWindow):
         return header
 
     def _update_commit_detail_layout(self) -> None:
-        """Reflow overlay controls to fit the commits table's current width."""
+        """Header do detalhe em duas linhas; ações empilham se faltar largura."""
         if not hasattr(self, "_detail_header_layout") or not hasattr(
             self, "_detail_actions_layout"
         ):
             return
         width = self._commits_table_host.width()
-        narrow = width < HEADER_BREAKPOINT
-        direction = (
+        self._detail_header_layout.setDirection(
             QBoxLayout.Direction.TopToBottom
-            if narrow
-            else QBoxLayout.Direction.LeftToRight
         )
-        self._detail_header_layout.setDirection(direction)
         self._detail_actions_layout.setDirection(
             QBoxLayout.Direction.TopToBottom
-            if width < 380
+            if width < DETAIL_ACTIONS_BREAKPOINT
             else QBoxLayout.Direction.LeftToRight
         )
 
@@ -1041,7 +1041,9 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
 
-        header = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        # Duas linhas sempre: assunto/meta em cima, totais+ações embaixo.
+        # Lado a lado, o assunto colapsava e os botões clipavam o texto.
+        header = QBoxLayout(QBoxLayout.Direction.TopToBottom)
         self._detail_header_layout = header
         header_texts = QVBoxLayout()
         header_texts.setSpacing(1)
@@ -1049,8 +1051,9 @@ class MainWindow(QMainWindow):
         self._detail_subject_label.setObjectName("DetailSubject")
         self._detail_subject_label.setWordWrap(True)
         self._detail_subject_label.setMinimumWidth(0)
+        # Preferred (não Ignored): com Ignored o assunto colapsava a 0px.
         self._detail_subject_label.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
         )
         self._detail_branch_label = QLabel("", panel)
         self._detail_branch_label.setObjectName("DetailBranchPill")
@@ -1060,10 +1063,9 @@ class MainWindow(QMainWindow):
         self._detail_tags_label.setVisible(False)
         subject_row = QHBoxLayout()
         subject_row.setSpacing(8)
-        subject_row.addWidget(self._detail_subject_label)
+        subject_row.addWidget(self._detail_subject_label, stretch=1)
         subject_row.addWidget(self._detail_branch_label)
         subject_row.addWidget(self._detail_tags_label)
-        subject_row.addStretch(1)
         self._detail_meta_label = QLabel("", panel)
         self._detail_meta_label.setObjectName("DetailMeta")
         self._detail_meta_label.setWordWrap(True)
@@ -1126,9 +1128,14 @@ class MainWindow(QMainWindow):
         actions.addWidget(self._detail_remove_tag_button)
         actions.addWidget(self._detail_close_button)
 
-        header.addLayout(header_texts, stretch=1)
-        header.addLayout(totals)
-        header.addLayout(actions)
+        actions_row = QHBoxLayout()
+        actions_row.setSpacing(8)
+        actions_row.addLayout(totals)
+        actions_row.addStretch(1)
+        actions_row.addLayout(actions)
+
+        header.addLayout(header_texts)
+        header.addLayout(actions_row)
         layout.addLayout(header)
 
         self._commit_files_list = QListWidget(panel)

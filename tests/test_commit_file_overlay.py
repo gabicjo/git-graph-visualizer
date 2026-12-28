@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QApplication, QBoxLayout, QLabel
 
 from git_graph_visualizer.config import AppConfig
@@ -243,4 +244,81 @@ def test_detail_does_not_show_a_changed_file_total_indicator(
     assert "-0" in visible_label_texts
     assert "1 arquivo" not in visible_label_texts
     assert "1 arquivos" not in visible_label_texts
+    window.close()
+
+
+def _open_detail(
+    window: MainWindow,
+    requests: list[tuple[int, Callable[[int, object], None]]],
+) -> None:
+    change = CommitFileChange(
+        "single.py", ChangeKind.MODIFIED, additions=1, deletions=0
+    )
+    _select_commit(window, 0)
+    _complete_detail_request(requests, 0, (change,))
+    QApplication.processEvents()
+
+
+def test_wide_detail_header_keeps_subject_visible_and_buttons_unclipped(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Arrange - wide window with a completed commit detail.
+    del qapp
+    window = _window(tmp_path)
+    requests = _capture_detail_requests(monkeypatch, window)
+    window.resize(960, 800)
+    window.show()
+    _open_detail(window, requests)
+
+    # Assert - two-row header: subject takes its natural width and every
+    # action button fits its own text (regression: subject collapsed to
+    # 0px and button labels were clipped mid-text at 960px).
+    assert window._commit_detail_panel.isVisible()
+    assert window._detail_header_layout.direction() == (
+        QBoxLayout.Direction.TopToBottom
+    )
+    assert window._detail_actions_layout.direction() == (
+        QBoxLayout.Direction.LeftToRight
+    )
+    subject = window._detail_subject_label
+    subject_width = QFontMetrics(subject.font()).horizontalAdvance(
+        subject.text()
+    )
+    assert subject.isVisible()
+    assert subject.width() >= subject_width
+    for button in (
+        window._detail_revert_button,
+        window._detail_create_tag_button,
+        window._detail_remove_tag_button,
+    ):
+        assert button.width() >= button.minimumSizeHint().width()
+    window.close()
+
+
+def test_detail_actions_stack_when_window_shrinks(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Arrange - detail open on a wide window.
+    del qapp
+    window = _window(tmp_path)
+    requests = _capture_detail_requests(monkeypatch, window)
+    window.resize(960, 800)
+    window.show()
+    _open_detail(window, requests)
+
+    # Act - shrink below the actions breakpoint while detail stays open.
+    window.resize(360, 700)
+    QApplication.processEvents()
+
+    # Assert - actions stack vertically and the subject stays visible.
+    assert window._detail_actions_layout.direction() == (
+        QBoxLayout.Direction.TopToBottom
+    )
+    assert window._detail_subject_label.width() > 0
+    for button in (
+        window._detail_revert_button,
+        window._detail_create_tag_button,
+        window._detail_remove_tag_button,
+    ):
+        assert button.width() >= button.minimumSizeHint().width()
     window.close()
